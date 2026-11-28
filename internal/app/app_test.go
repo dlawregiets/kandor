@@ -171,6 +171,7 @@ func TestMainDryRun(t *testing.T) {
 func TestMainDryRunNeedsNoWritableTmp(t *testing.T) {
 	requireBwrap(t)
 	configFile(t, "")
+	t.Setenv("KANDOR_BIN", "/usr/bin/true")
 	t.Setenv("TMPDIR", filepath.Join(t.TempDir(), "missing"))
 	project, _ := filepath.EvalSymlinks(t.TempDir())
 	if code, _, errs := call(t, "-C", project, "--dry-run"); code != 0 {
