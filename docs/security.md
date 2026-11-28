@@ -8,7 +8,7 @@
 | Host filesystem | Read-only at `/` |
 | `$HOME` | Empty tmpfs; only selected paths are mounted |
 | Project | Read-write (the only source tree by default) |
-| OpenCode config/data/state/cache | Isolated profile (opt-in), read-write |
+| Agent config/data/state/cache | Isolated profile (opt-in), read-write |
 | `/tmp`, `/var/tmp` | Private tmpfs |
 | `/run`, `/run/user/$UID` | Private; host DBus/keyring/journal sockets hidden |
 | `/mnt`, `/media`, `/srv`, `/root` | Private tmpfs |
@@ -88,7 +88,7 @@ before running them on the host.
   variable is set, that file is mounted read-only so the provider can use it.
   Environment API keys are visible to the agent (it needs them to call the
   provider).
-- **The OpenCode profile.** In an isolated profile, the sandbox can read and
+- **The agent profile.** In an isolated profile, the sandbox can read and
   modify its own sessions, config, plugins and cache. That is intentional.
   In the default shared mode it can read and modify host sessions and read
   the stored logins; config, state and cache are private copies.
@@ -97,5 +97,5 @@ before running them on the host.
   available for tools (for example headless browsers) that need nested user
   namespaces, but it weakens the sandbox.
 - **The agent's own permission prompts.** This wrapper isolates the process;
-  it does not replace OpenCode's permission system. Keep using it.
+  it does not replace the agent's permission system. Keep using it.
 

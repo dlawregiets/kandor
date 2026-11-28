@@ -40,7 +40,7 @@ kandor --rw ~/.bun/install/cache
 
 The isolated profile's own cache (`.../cache/opencode`) is writable.
 
-### OpenCode cannot find a session
+### The agent cannot find a session
 
 You are using `--isolated` (or `--profile`). Host sessions are not part of
 that profile. Either drop it to use the default shared state:
@@ -49,7 +49,8 @@ that profile. Either drop it to use the default shared state:
 kandor
 ```
 
-or export/import sessions with `opencode session export` / `session import`.
+or export/import sessions with the agent's own commands (for `opencode`:
+`opencode session export` / `session import`).
 Isolated-profile OAuth logins also need to be repeated per profile:
 `kandor --isolated auth login`.
 

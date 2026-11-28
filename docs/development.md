@@ -13,12 +13,12 @@ make check
 
 The Go tests cover the command-line parser, configuration loading and
 migration, the mount planner, git protection, environment filtering and the
-OpenCode command builder without starting a sandbox. `tests/smoke.sh` runs
+agent command builders without starting a sandbox. `tests/smoke.sh` runs
 real sandboxes with the built `bin/kandor` and checks the sandbox boundary,
 private `/tmp`, hidden home, read-only `/etc`, isolated profiles, extra
 mounts, network isolation, host service-password isolation, git protection
-and signal handling. Neither calls an LLM; the smoke tests need `bwrap` and
-`opencode`.
+and signal handling. Neither calls an LLM; the smoke tests need `bwrap` and a
+real `opencode` binary.
 
 ## Continuous integration and releases
 

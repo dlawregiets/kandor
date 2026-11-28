@@ -12,12 +12,18 @@ kandor --profile work --no-seed
 State lives in:
 
 ```
-~/.local/share/kandor/<profile>/
+~/.local/share/kandor/<profile>/     # default agent (opencode)
 ├── config/opencode/
 ├── data/opencode/
 ├── state/opencode/
 └── cache/opencode/
 ```
+
+Another `--agent` keeps its profile under
+`~/.local/share/kandor/<agent>/<profile>`, with that agent's own state paths
+below it. The rest of this page describes the default agent, OpenCode; the
+other built-ins and your own agents follow their descriptor (see
+[Agents](agents.md)).
 
 The first time a profile is used, `~/.config/opencode` is copied into
 `config/opencode` once (except `service.json`). Stored logins live in the
@@ -32,7 +38,7 @@ same profile at the same time; use different `--profile` names
 instead.
 
 Environment variables of known LLM providers are forwarded automatically to
-OpenCode: those starting with `OPENAI_`, `ANTHROPIC_`, `OPENROUTER_`,
+the agent: those starting with `OPENAI_`, `ANTHROPIC_`, `OPENROUTER_`,
 `GEMINI_`, `GOOGLE_`, `VERTEX_`, `AWS_`, `AZURE_`, `DEEPSEEK_`, `XAI_`,
 `GROQ_`, `MISTRAL_`, `COHERE_`, `PERPLEXITY_`, `TOGETHER_`, `FIREWORKS_`,
 `CEREBRAS_`, `OLLAMA_`, `LMSTUDIO_`, `HF_`, `REPLICATE_`, `MOONSHOT_`,
@@ -40,7 +46,7 @@ OpenCode: those starting with `OPENAI_`, `ANTHROPIC_`, `OPENROUTER_`,
 proxy and CA settings. Note that `AWS_*`, `AZURE_*` and `GOOGLE_*` include
 cloud credentials (for Bedrock, Azure OpenAI and Vertex). Other secrets, such
 as `STRIPE_SECRET_KEY` or `GITHUB_TOKEN`, are not forwarded; pass them
-explicitly with `--env NAME` if OpenCode needs them. In an isolated profile,
+explicitly with `--env NAME` if the agent needs them. In an isolated profile,
 OAuth logins are stored in the profile; log in once per profile:
 
 ```sh
@@ -61,7 +67,8 @@ temporary directory for the duration of the run; the host's cached `rg`
 binary is mounted read-only so OpenCode does not have to download it again.
 The host's `service.json` password and service registration stay outside the
 sandbox, even when a mount includes their directories: kandor covers them
-with the sandbox's private copies.
+with the sandbox's private copies. Other agents share the paths their
+descriptor marks `share` and copy the rest into a temporary store.
 
 To keep OpenCode's config changes (models, plugins, agents), mount the host
 directory read-write, for example `--rw ~/.config/opencode` or

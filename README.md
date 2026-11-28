@@ -57,8 +57,8 @@ kandor --init-config --agent pi   # --agent writes default_agent
 
 `kandor` consumes its own options (`-C`, `--profile`, `--env`, ...) before
 the agent sees them. Pass flags that collide with kandor options after `--`.
-Options `kandor` does not know, such as OpenCode's `--continue` or
-`--model`, are passed through unchanged.
+Options `kandor` does not know, such as `--continue` or `--model`, are
+passed through unchanged.
 
 ## Requirements
 
@@ -166,7 +166,7 @@ kandor --completions bash
 ```
 
 > Note: `--version` is the wrapper version. Use `kandor -- --version` for
-> the OpenCode version.
+> the agent's version.
 
 ## Documentation
 
@@ -174,7 +174,7 @@ kandor --completions bash
   per-project `.kandor.toml` and reusable `[sections.*]` stacks
 - [Agents](docs/agents.md) — `--agent`, built-in OpenCode/Claude/pi/copilot
   support, defining your own agents, `exec` mode
-- [Profiles](docs/profiles.md) — isolated vs. shared OpenCode state
+- [Profiles](docs/profiles.md) — isolated vs. shared agent state
 - [Security model](docs/security.md) — what the sandbox isolates and what it does not
 - [Typical setups](docs/setups.md) — builds, SSH, local models, offline runs
 - [Troubleshooting](docs/troubleshooting.md) — user namespaces, git, sessions, resizing

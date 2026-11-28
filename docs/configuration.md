@@ -13,7 +13,7 @@ Run `kandor --help` for the full list. Common options:
 | `--rw PATH` | Extra read-write mount (repeatable) |
 | `--env NAME[=VALUE]` | Pass an environment variable (repeatable) |
 | `--isolated` | Use a sandbox-only profile (opt-in) |
-| `--shared` | Share the host's OpenCode data (default) |
+| `--shared` | Share the agent's host state (default) |
 | `--profile NAME` | Isolated profile name (implies `--isolated`) |
 | `--no-seed` | Do not copy host config into a new profile |
 | `--no-net` | No network (`--unshare-net`) |
@@ -76,7 +76,7 @@ isolated = false
 name     = "default"             # setting it implies isolated = true
 seed     = true
 
-[agents.opencode]                # only when running OpenCode
+[agents.opencode]                # per-agent overrides; OpenCode is the default
 binary = "/opt/opencode/bin/opencode"   # KANDOR_BIN overrides it
 
 [agents.opencode.mounts]
@@ -137,9 +137,10 @@ read_write = ["~/.cache/uv"]
 
 Layers apply in order and the later layer wins: the user file's top-level
 keys, its `default` section, its own `include` list, the project file's
-`include` list, the project file's own keys, `[agents.opencode]`, then the
-command line. (A `sections` table in a project file is an error: stacks live
-in the user file.) Because a borrowed repository should not silently widen
+`include` list, the project file's own keys, the selected agent's
+`[agents.<name>]` section, then the command line. (A `sections` table in a
+project file is an error: stacks live in the user file.) Because a borrowed
+repository should not silently widen
 its own sandbox, project keys that widen it (extra mounts, environment,
 credentials, ...) print a `kandor: warning:` naming the file and the keys.
 
@@ -156,8 +157,8 @@ left alone when the entry is already listed). It also never overwrites.
 Command-line options override the files. Lists such as mounts and
 environment variables add to the files' lists. When the same path is mounted
 more than once, the later layer wins, in the order: the user file, its
-`default` and included sections, the project file, the `[agents.opencode]`
-section, the command line. So `--ro PATH`
+`default` and included sections, the project file, the agent's
+`[agents.<name>]` section, the command line. So `--ro PATH`
 makes a configured `read_write` path read-only for one run, and `--rw PATH`
 makes a `read_only` path writable. Listing the same path as both
 `read_only` and `read_write` in one layer is an error.
