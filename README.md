@@ -4,9 +4,18 @@
 > This is a vibe coded sandbox security tool and not meant for production use.
 > This is just a learning experience.
 
-Run a coding agent ([OpenCode](https://opencode.ai), Claude Code, pi,
-Copilot, or one you define) inside a
+Run a coding agent (OpenCode, Claude Code, pi,
+Copilot, or any command) inside a
 [bubblewrap](https://github.com/containers/bubblewrap) sandbox on Linux.
+
+## Why this exists
+
+Kandor exists as an experiment in learning how to use bubblewrap to sandbox
+processes on Linux. Being able to sandbox my harness and allow it to do
+whatever it needs to do while I'm busy doing something else makes me feel a
+little safer about letting them run wild.
+
+## About
 
 `kandor` is named after the Bottle City of Kandor: a whole environment sealed
 inside a container. It is a small Go program that runs `bwrap`. It gives the
