@@ -30,7 +30,20 @@ var version = "dev"
 
 // Main runs kandor and returns its exit status.
 func Main(args []string) int {
+	setProcessTitle()
 	return run(args, os.Stdin, os.Stdout, os.Stderr)
+}
+
+// setProcessTitle names the process after the current directory, so tmux
+// windows and ps listings with several kandor runs can be told apart.  tmux
+// cuts the name at the first space, so the separator is a colon and not
+// " - ".
+func setProcessTitle() {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return
+	}
+	runner.SetProcessTitle("kandor:" + filepath.Base(cwd))
 }
 
 type output struct{ stdout, stderr io.Writer }
