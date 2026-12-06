@@ -5,13 +5,14 @@ INSTALL ?= install
 
 PROG := kandor
 
-# VERSION comes from the release tag, or from the nearest tag/commit recorded
-# by git for local and CI builds. Release builds pass the pushed tag explicitly.
-VERSION ?= $(shell v=$$(git describe --tags --always --dirty 2>/dev/null); v=$${v#v}; echo $${v:-dev})
+# The release workflow passes VERSION from the version file. Local builds
+# derive it from git so the binary shows a dirty or untagged tree.
+VERSION_FILE := $(shell cat VERSION)
+VERSION ?= $(shell v=$$(git describe --tags --always --dirty 2>/dev/null) || v=$(VERSION_FILE); echo "$${v#v}")
 LDFLAGS ?=
 LDFLAGS += -X github.com/dlawregiets/kandor/internal/app.version=$(VERSION)
 
-.PHONY: all help build install uninstall test check
+.PHONY: all help build install uninstall test check changelog release
 
 all: help
 
@@ -25,13 +26,16 @@ help:
 	  '  uninstall  Remove $(PROG) from $(BINDIR)' \
 	  '  test       Run go vet and the Go tests' \
 	  '  check      Run build, test, the static check and the smoke tests' \
+	  '  changelog  Add CHANGELOG.md sections for tags that have none' \
+	  '  release    Create the next release commit on main (DRY_RUN=1 prints only)' \
 	  '  help       Show this message' \
 	  '' \
 	  'Variables:' \
 	  '  PREFIX     Installation prefix [default: ~/.local]' \
 	  '  BINDIR     Binary directory [default: $$(PREFIX)/bin]' \
 	  '  DESTDIR    Staging root for package builds [default: empty]' \
-	  '  VERSION    Version to stamp into the binary [default: git describe]'
+	  '  VERSION    Version to stamp into the binary [default: git describe]' \
+	  '             (the release workflow passes VERSION from the VERSION file)'
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/$(PROG) ./cmd/kandor
@@ -51,3 +55,9 @@ check: build test
 	@file bin/$(PROG) | grep -q 'statically linked' || \
 	  { echo 'bin/$(PROG) is not statically linked' >&2; exit 1; }
 	./tests/smoke.sh
+
+changelog:
+	./scripts/release.sh changelog
+
+release:
+	./scripts/release.sh release $(if $(DRY_RUN),--dry-run)

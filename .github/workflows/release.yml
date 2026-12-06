@@ -1,11 +1,12 @@
 name: Release
 
-# GitFlow releases are tagged on main after the release or hotfix branch has
-# been merged. Pushing the tag builds and publishes the release.
+# A release starts from a `release: vX.Y.Z` commit on main, made by
+# `make release`. This workflow checks that commit, tags it, builds from the
+# tag and publishes the release. A tag pushed by hand starts nothing.
 on:
   push:
-    tags:
-      - "v*.*.*"
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -16,10 +17,13 @@ concurrency:
 
 jobs:
   validate:
-    name: Validate
+    name: Validate release commit
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     outputs:
-      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.validate.outputs.release }}
+      version: ${{ steps.validate.outputs.version }}
     steps:
       - name: Check out
         uses: actions/checkout@v7
@@ -32,51 +36,65 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Validate tag
-        id: version
-        env:
-          TAG: ${{ github.ref_name }}
+      - name: Validate, test and tag
+        id: validate
         run: |
           set -euo pipefail
-          version="${TAG#v}"
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Tag '$TAG' is not a semantic version (expected vMAJOR.MINOR.PATCH)"
+          echo "release=false" >>"$GITHUB_OUTPUT"
+          subject=$(git log -1 --format=%s HEAD)
+          if [[ ! "$subject" =~ ^release:\ v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            echo "not a release commit: $subject"
+            exit 0
+          fi
+
+          version=${BASH_REMATCH[1]}
+          file_version=$(cat VERSION 2>/dev/null || true)
+          if [[ "$file_version" != "$version" ]]; then
+            echo "::error::Commit subject says $version but VERSION says '${file_version:-nothing}'"
+            exit 1
+          fi
+          if ! grep -Eq "^## \[$version\]" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $version"
+            exit 1
+          fi
+          if [[ -n "$(sed -n '/^## \[Unreleased\]/,/^## \[/p' CHANGELOG.md |
+            sed '1d;$d' | grep -v '^[[:space:]]*$')" ]]; then
+            echo "::error::CHANGELOG.md still has entries under [Unreleased]"
             exit 1
           fi
 
-          git fetch --no-tags origin '+refs/heads/*:refs/remotes/origin/*'
-          branches=$(git branch -r --contains "$(git rev-parse 'HEAD^{commit}')" | sed 's/^[[:space:]]*//')
-          if [[ "${version%%+*}" == *-* ]]; then
-            # Release candidates may be tagged on a release or hotfix branch
-            # before that branch is merged into main.
-            if ! grep -Eq '^origin/(main|release/.+|hotfix/.+)$' <<<"$branches"; then
-              echo "::error::Tag '$TAG' is on neither main nor a release or hotfix branch"
+          go vet ./...
+          go test -count=1 ./...
+
+          tag="v$version"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            if [[ "$(git rev-parse "refs/tags/$tag^{commit}")" != "$(git rev-parse HEAD)" ]]; then
+              echo "::error::Tag $tag already exists on another commit"
               exit 1
             fi
-          elif ! grep -qx 'origin/main' <<<"$branches"; then
-            echo "::error::Tag '$TAG' is not on main; merge the release or hotfix branch into main before tagging"
-            exit 1
+            echo "Tag $tag already points at this commit; building again"
+          else
+            git tag -a "$tag" -m "kandor $version"
+            git push origin "refs/tags/$tag"
           fi
 
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Test
-        run: go test -count=1 ./...
+          echo "release=true" >>"$GITHUB_OUTPUT"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
 
   build:
     name: Build linux/${{ matrix.arch }}
     needs: validate
+    if: needs.validate.outputs.release == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
     steps:
-      - name: Check out
+      - name: Check out the release tag
         uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.validate.outputs.version }}
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -125,6 +143,7 @@ jobs:
   publish:
     name: Publish
     needs: [validate, build]
+    if: needs.validate.outputs.release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -148,11 +167,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.validate.outputs.version }}
-          TAG: ${{ github.ref_name }}
+          TAG: v${{ needs.validate.outputs.version }}
         run: |
           set -euo pipefail
-          args=(--title "kandor $VERSION" --generate-notes --verify-tag)
-          if [[ "${VERSION%%+*}" == *-* ]]; then
-            args+=(--prerelease)
-          fi
-          gh release create "$TAG" ./dist/*.tar.gz ./dist/SHA256SUMS "${args[@]}"
+          gh release create "$TAG" ./dist/*.tar.gz ./dist/SHA256SUMS \
+            --title "kandor $VERSION" --generate-notes --verify-tag

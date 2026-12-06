@@ -4,6 +4,10 @@
 # anything outside a temporary directory (except reading the host's
 # OpenCode config/data directories).
 #
+# The checks run shell snippets with eval, and several arguments must expand
+# inside the sandbox instead of on the host.  ShellCheck cannot see those uses.
+# shellcheck disable=SC2016,SC2034
+#
 set -uo pipefail
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -113,6 +117,16 @@ run_shell() {
   ( cd "$tmp/project" && "$kandor" -C "$tmp/project" --shell -- -c "$1" ) 2>&1
 }
 
+shared_pid_files() {
+  compgen -G "${TMPDIR:-/tmp}/kandor-shared-$(id -u).*/pid" || true
+}
+
+pid_file_has() {
+  local files
+  files=$(shared_pid_files)
+  [ -n "$files" ] && xargs -r grep -lsx "$1" <<<"$files" >/dev/null
+}
+
 out=$(run_shell 'pwd; hostname')
 check "project is the working directory" "grep -qx '$tmp/project' <<<\"\$out\""
 check "sandbox hostname is set" "grep -qx 'kandor' <<<\"\$out\""
@@ -121,10 +135,10 @@ run_shell 'test ! -e "'"$tmp"'/secret/host-only"' >/dev/null 2>&1
 check "secret outside the project is hidden" "[[ $? -eq 0 ]]"
 
 run_shell 'test ! -e "$HOME/.ssh"' >/dev/null 2>&1
-check "~/.ssh is hidden by default" "[[ $? -eq 0 ]]"
+check "the SSH directory in home is hidden by default" "[[ $? -eq 0 ]]"
 
 run_shell 'test ! -e "$HOME/.aws"' >/dev/null 2>&1
-check "~/.aws is hidden by default" "[[ $? -eq 0 ]]"
+check "the AWS directory in home is hidden by default" "[[ $? -eq 0 ]]"
 
 run_shell 'test ! -e /run/dbus/system_bus_socket' >/dev/null 2>&1
 check "host DBus socket is hidden" "[[ $? -eq 0 ]]"
@@ -241,7 +255,7 @@ for _ in $(seq 50); do
   sleep 0.1
 done
 cmdline=$(tr '\0' ' ' <"/proc/$bwrap_pid/cmdline" 2>/dev/null)
-check "bwrap is running for the command-line check" "[[ -n \$bwrap_pid ]] && grep -q -- '--unshare-pid' <<<\"\$cmdline\""
+check "bwrap is running for the command-line check" "[[ -n \"\$bwrap_pid\" ]] && grep -q -- '--unshare-pid' <<<\"\$cmdline\""
 check "keys are not on bwrap's command line" "! grep -q smoke-or-key <<<\"\$cmdline\""
 kill -TERM "$envpid" 2>/dev/null
 wait "$envpid" 2>/dev/null
@@ -262,11 +276,11 @@ check "a sandbox killed by a signal gives 128+n" "[[ $? -eq 143 ]]"
 mkdir -p "$tmp/sigrepo" && git -C "$tmp/sigrepo" init -q
 $kandor -C "$tmp/sigrepo" --shell -- -c 'echo ../x > .git/commondir; exec sleep 4127' >/dev/null 2>&1 &
 kpid=$!; sleep 1
-started=$(grep -lsx "$kpid" ${TMPDIR:-/tmp}/kandor-shared-$(id -u).*/pid)
+started=$(shared_pid_files | xargs -r grep -lsx "$kpid")
 kill -TERM "$kpid"; wait "$kpid"; status=$?
 check "SIGTERM during a run exits 143" "[[ $status -eq 143 ]]"
 check "SIGTERM removes the shared temporary profile" \
-  "[[ -n '$started' ]] && ! grep -qsx '$kpid' ${TMPDIR:-/tmp}/kandor-shared-$(id -u).*/pid"
+  "[[ -n '$started' ]] && ! pid_file_has '$kpid'"
 check "SIGTERM still runs the git audit" \
   "[[ ! -e $tmp/sigrepo/.git/commondir ]] && compgen -G '$tmp/sigrepo/.git/commondir.kandor-quarantine.*' >/dev/null"
 # The kernel tears the sandbox down asynchronously once bwrap has exited.
@@ -280,11 +294,11 @@ printf '#!/bin/sh\nsleep 3\nexec %s "$@"\n' "$(command -v git)" > "$tmp/slowgit/
 chmod +x "$tmp/slowgit/git"
 PATH=$tmp/slowgit:$PATH $kandor -C "$tmp/project" --shell -- -c true >/dev/null 2>&1 &
 kpid=$!; sleep 1
-started=$(grep -lsx "$kpid" ${TMPDIR:-/tmp}/kandor-shared-$(id -u).*/pid)
+started=$(shared_pid_files | xargs -r grep -lsx "$kpid")
 kill -TERM "$kpid"; wait "$kpid"; status=$?
 check "SIGTERM during startup exits 143" "[[ $status -eq 143 ]]"
 check "SIGTERM during startup removes the shared temporary profile" \
-  "[[ -n '$started' ]] && ! grep -qsx '$kpid' ${TMPDIR:-/tmp}/kandor-shared-$(id -u).*/pid"
+  "[[ -n '$started' ]] && ! pid_file_has '$kpid'"
 
 printf '[mounts]\nread_only = ["~/kandor-missing-%s"]\n' "$$" > "$tmp/missing.toml"
 out=$(KANDOR_CONFIG=$tmp/missing.toml $kandor -C "$tmp/project" --dry-run 2>&1)

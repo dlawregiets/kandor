@@ -29,22 +29,45 @@ branches can therefore be tested before they merge into `develop`, and release
 or hotfix branches before they merge into `main`. The smoke tests are not run
 there because they need a real `opencode` binary; run `make check` locally.
 
-Releases follow GitFlow. Merge the release or hotfix branch into `main`, then
-tag the merge commit:
+## Versioning
+
+`VERSION` holds the current version, for example `0.3.0`, on one line. A
+release updates it; nobody edits it by hand. The release workflow builds with
+that number, so a release build is reproducible. Local `make build` runs are
+stamped with `git describe` instead, which shows whether the tree is dirty or
+ahead of the last tag.
+
+## Releases
+
+Releases follow GitFlow and Conventional Commits. Add the user-visible changes
+to the `## [Unreleased]` section of `CHANGELOG.md` as you work, then merge the
+release or hotfix branch into `main` and prepare the release there:
 
 ```sh
-git tag -a v0.4.0 -m "kandor 0.4.0"
-git push origin v0.4.0
+make release DRY_RUN=1   # show the next version, the changelog diff and the commit
+make release             # create the release commit on main
 ```
 
-The pushed tag becomes the binary version; there is no version file to keep in
-sync. Local and CI builds are stamped with `git describe` output instead: the
-nearest tag plus any commits since it, or the commit SHA when no tag describes
-the build.
+`make release` derives the next version from the commits since the last tag:
+`feat` raises the minor version, `feat!` or a `BREAKING CHANGE:` footer raises
+the major version, and every other commit raises the patch version. It moves
+the Unreleased entries under the new version heading, writes `VERSION` and
+creates one commit with the subject `release: v<version>`. It never tags and
+never pushes.
 
-`.github/workflows/release.yml` checks that the tag is a semantic version and
-that stable tags are reachable from `main`; pre-release tags may also be on a
-`release/*` or `hotfix/*` branch. It then runs the tests and publishes static
-tarballs for both architectures plus `SHA256SUMS`. Tags with a pre-release
-suffix such as `v0.4.0-rc.1` are marked as GitHub pre-releases.
+Push the release commit with `git push`. `.github/workflows/release.yml` runs
+on a push to `main` and acts only when the head commit is a `release:` commit.
+It checks that the commit, `VERSION` and `CHANGELOG.md` agree, creates the
+`v<version>` tag on that commit, builds from the tag and publishes static
+tarballs for both architectures plus `SHA256SUMS`. Never create or push a
+tag by hand; a tag pushed by hand starts nothing.
+
+If the workflow fails after the release commit landed, re-run the workflow for
+that commit. Do not edit `VERSION` to match a tag and do not tag by hand.
+
+`make changelog` adds a `## [<version>] - <date>` section for every `v*` tag
+that has none, dated from the tagged commit, with one bullet per commit since
+the previous tag. It never rewrites a section that already exists, and the
+added sections come from commit subjects.
+
 
