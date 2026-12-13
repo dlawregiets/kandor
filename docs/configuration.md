@@ -36,10 +36,33 @@ A device node mounted this way (for example `--rw /dev/ttyACM0` for a USB
 serial device) is passed through with `--dev-bind`, the only bind that lets
 the sandbox open it. Host permissions still apply inside: only your
 primary uid/gid are mapped in, so supplementary groups (such as `dialout`)
-do not grant access there. Grant your user access on the host with a udev
-rule such as `SUBSYSTEM=="tty", KERNEL=="ttyACM*", TAG+="uaccess"` (or an
-ACL), replug the device, and restart the sandbox after replugging: the
-bind is fixed when the sandbox starts.
+do not grant access there — adding yourself to `dialout` fixes the host
+shell only.
+
+Give your primary group access with a udev rule. Below, `ds` is an example
+primary group; `id -gn` prints yours:
+
+```sh
+printf 'SUBSYSTEM=="tty", KERNEL=="ttyACM*", GROUP="ds", MODE="0660"\n' \
+  | sudo tee /etc/udev/rules.d/99-kandor-ttyACM.rules
+sudo udevadm control --reload-rules
+```
+
+Then replug the device (or run
+`sudo udevadm trigger --action=change --subsystem-match=tty`) and restart
+the sandbox: the bind is fixed when the sandbox starts, and a replugged
+device may also renumber (`ttyACM0` to `ttyACM1`). Check that it worked
+with `ls -l /dev/ttyACM0` (the group should be yours) and
+`test -w /dev/ttyACM0`. `udevadm verify` may warn that your group is not a
+system group; the rule still applies.
+
+Do not rely on `TAG+="uaccess"` alone: logind only adds an ACL for a user
+with an active session on a local seat, so over SSH (no seat session) it
+silently grants nothing — `getfacl /dev/ttyACM0` then shows no entry for
+your user. That flavour works from a desktop login. An ACL rule such as
+`RUN+="/usr/bin/setfacl -m u:<user>:rw- /dev/%n"` also works over SSH, but
+Kandor's permission warning is based on mode bits and may still fire even
+though access works.
 
 A `read_only` entry for the project directory itself in the user
 configuration is ignored: the project is always mounted read-write. Only the

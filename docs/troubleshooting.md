@@ -70,6 +70,16 @@ kandor --no-new-session   # resizing, but TIOCSTI is possible
 kandor --new-session      # TIOCSTI protection, resize may not work
 ```
 
+### A USB serial device is visible but permission-denied
+
+The device node shows up inside the sandbox but cannot be opened, and
+`kandor` warns that its mode does not grant your uid/gid access. Only your
+primary uid/gid are mapped into the sandbox, so a device owned by a
+supplementary group (such as `dialout`) stays closed — and a `uaccess`
+udev rule silently grants nothing without a local seat session (for
+example over SSH). Grant your primary group access with a udev rule
+instead; see [Configuration](configuration.md).
+
 ### Shared mode changed my host state
 
 Shared mode (the default) is deliberately read-write for host state.

@@ -98,8 +98,8 @@ before running them on the host.
   is passed through with `--dev-bind` so the tool can open it, and host
   permissions still apply: only your primary uid/gid are mapped into the
   sandbox, so a device owned by a supplementary group (for example
-  `dialout`) is denied until you grant your user access with a udev
-  `uaccess` rule or an ACL. Do not mount whole-disk device nodes unless
+  `dialout`) is denied until you grant your primary group access with a
+  udev rule (see [Configuration](configuration.md)) or an ACL. Do not mount whole-disk device nodes unless
   you mean it. `--allow-userns` is available for tools (for example
   headless browsers) that need nested user namespaces, but it weakens the
   sandbox.
