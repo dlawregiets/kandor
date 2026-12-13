@@ -32,6 +32,15 @@ For safety, `--ro` and `--rw` refuse `/`, `$HOME`, ancestors of `$HOME`,
 `/run/user/$UID`, and top-level host directories such as `/tmp`, `/etc` or
 `/usr`. Mount a subdirectory or file instead (for example `--rw ~/go`).
 
+A device node mounted this way (for example `--rw /dev/ttyACM0` for a USB
+serial device) is passed through with `--dev-bind`, the only bind that lets
+the sandbox open it. Host permissions still apply inside: only your
+primary uid/gid are mapped in, so supplementary groups (such as `dialout`)
+do not grant access there. Grant your user access on the host with a udev
+rule such as `SUBSYSTEM=="tty", KERNEL=="ttyACM*", TAG+="uaccess"` (or an
+ACL), replug the device, and restart the sandbox after replugging: the
+bind is fixed when the sandbox starts.
+
 A `read_only` entry for the project directory itself in the user
 configuration is ignored: the project is always mounted read-write. Only the
 project file or the command line can make it read-only; then `kandor` warns

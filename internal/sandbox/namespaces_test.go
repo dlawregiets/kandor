@@ -9,7 +9,7 @@ import (
 	"github.com/dlawregiets/kandor/internal/config"
 )
 
-var allFeatures = Features{true, true, true, true, true, true, true}
+var allFeatures = Features{true, true, true, true, true, true, true, true}
 
 func namespaces(s config.Settings, f Features, disableWorks, newSession bool) []string {
 	p := NewPlan(f)

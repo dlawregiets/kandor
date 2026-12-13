@@ -9,6 +9,12 @@ Sections that `make changelog` added come from commit subjects.
 
 ## [Unreleased]
 
+### Added
+
+- Pass explicitly mounted device nodes (e.g. `/dev/ttyACM0`) through with
+  `--dev-bind` so tools in the sandbox can open them, with a warning when
+  the device mode bits do not grant the sandbox uid/gid access
+
 ## [0.3.0] - 2026-12-04
 
 ### Changed

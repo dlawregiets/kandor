@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/dlawregiets/kandor/internal/agent"
 	"github.com/dlawregiets/kandor/internal/config"
@@ -242,7 +243,7 @@ func BuildMounts(p *Plan, in Input) (Result, error) {
 				continue
 			}
 		}
-		if err := extraMount(p, h, m); err != nil {
+		if err := extraMount(p, h, m, in.Warn); err != nil {
 			return Result{}, err
 		}
 	}
@@ -317,7 +318,7 @@ func mountBinaryDir(p *Plan, in Input, homeParent string) error {
 	return nil
 }
 
-func extraMount(p *Plan, h paths.Host, m config.MountSpec) error {
+func extraMount(p *Plan, h paths.Host, m config.MountSpec, warn func(string)) error {
 	kind := "ro"
 	if m.Writable {
 		kind = "rw"
@@ -340,8 +341,44 @@ func extraMount(p *Plan, h paths.Host, m config.MountSpec) error {
 	if h.IsBroad(resolved) {
 		return fmt.Errorf("refusing to mount '%s'; mount a subdirectory or file instead", resolved)
 	}
+	if st, err := os.Stat(resolved); err == nil && st.Mode()&fs.ModeDevice != 0 {
+		// A plain bind of a device node is nodev: visible, but it cannot
+		// be opened. --dev-bind is the mount that allows device access.
+		if !p.features.DevBind {
+			warn(fmt.Sprintf("%s is a device but this bwrap has no --dev-bind; it will be visible but not openable", resolved))
+		} else {
+			if stat, ok := st.Sys().(*syscall.Stat_t); ok && !deviceAccessible(stat, uint32(h.UID), uint32(os.Getegid()), m.Writable) {
+				warn(fmt.Sprintf("%s (mode %04o) does not grant your uid/gid access inside the sandbox; grant it with a udev uaccess rule or an ACL for your user, then replug the device", resolved, st.Mode().Perm()))
+			}
+			p.Device(resolved, resolved)
+			return nil
+		}
+	}
 	p.Bind(resolved, resolved, m.Writable)
 	return nil
+}
+
+// deviceAccessible reports whether the mode bits of st grant uid/gid the
+// access a mounted device needs (read-write for a writable mount, read
+// otherwise). Only the primary uid/gid are mapped into the sandbox, so
+// supplementary groups such as dialout do not count. ACLs are not
+// considered: an ACL can allow access this reports as denied, so the
+// caller warns rather than refusing.
+func deviceAccessible(st *syscall.Stat_t, uid, gid uint32, writable bool) bool {
+	var granted uint32
+	switch {
+	case st.Uid == uid:
+		granted = uint32(st.Mode>>6) & 7
+	case st.Gid == gid:
+		granted = uint32(st.Mode>>3) & 7
+	default:
+		granted = uint32(st.Mode) & 7
+	}
+	need := uint32(4)
+	if writable {
+		need = 6
+	}
+	return granted&need == need
 }
 
 // roSymlinkTargets mounts the resolved targets of symlinks inside dir at their

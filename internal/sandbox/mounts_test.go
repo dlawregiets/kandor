@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/dlawregiets/kandor/internal/agent"
@@ -80,8 +81,8 @@ func TestParseFeatures(t *testing.T) {
 	if f != (Features{Chmod: true, DisableUserns: true}) {
 		t.Errorf("ParseFeatures = %+v", f)
 	}
-	all := ParseFeatures("--unshare-user-try --disable-userns --chmod --unshare-cgroup-try --new-session --die-with-parent --cap-drop")
-	if all != (Features{true, true, true, true, true, true, true}) {
+	all := ParseFeatures("--unshare-user-try --disable-userns --chmod --unshare-cgroup-try --new-session --die-with-parent --cap-drop --dev-bind")
+	if all != (Features{true, true, true, true, true, true, true, true}) {
 		t.Errorf("ParseFeatures(all) = %+v", all)
 	}
 }
@@ -176,6 +177,61 @@ func TestMountsSettingsOrder(t *testing.T) {
 	ro, rw := indexSeq(args, "--ro-bind", x, x), indexSeq(args, "--bind", x, x)
 	if ro < 0 || rw < 0 || ro > rw {
 		t.Errorf("want --ro-bind then --bind of %s: %q", x, args)
+	}
+}
+
+func TestMountsDeviceBind(t *testing.T) {
+	// /dev/null is a character device on every Linux, so mounting it
+	// exercises the device path without privileges to create a node.
+	e := newEnv(t)
+	e.in.Features.DevBind = true
+	e.in.Settings.Mounts = []config.MountSpec{{Path: "/dev/null", Writable: true}}
+	args, _ := e.build(t)
+	if !hasSeq(args, "--dev-bind", "/dev/null", "/dev/null") {
+		t.Errorf("no --dev-bind for /dev/null: %q", args)
+	}
+	if indexSeq(args, "--dev", "/dev") > indexSeq(args, "--dev-bind", "/dev/null", "/dev/null") {
+		t.Error("--dev-bind is before --dev, so the minimal /dev would hide the device")
+	}
+	if e.warned("/dev/null") {
+		t.Errorf("unexpected warning for world-accessible /dev/null: %q", e.warns)
+	}
+
+	// Without --dev-bind support the mount falls back to a plain bind,
+	// which cannot be opened, so kandor must say so.
+	e = newEnv(t)
+	e.in.Settings.Mounts = []config.MountSpec{{Path: "/dev/null", Writable: true}}
+	args, _ = e.build(t)
+	if !hasSeq(args, "--bind", "/dev/null", "/dev/null") {
+		t.Errorf("no fallback --bind for /dev/null: %q", args)
+	}
+	if !e.warned("no --dev-bind") {
+		t.Errorf("no warning about the missing --dev-bind: %q", e.warns)
+	}
+}
+
+func TestDeviceAccessible(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		st       syscall.Stat_t
+		uid, gid uint32
+		writable bool
+		want     bool
+	}{
+		{"owner rw", syscall.Stat_t{Uid: 1000, Mode: 0o600}, 1000, 1000, true, true},
+		{"owner read on writable mount", syscall.Stat_t{Uid: 1000, Mode: 0o400}, 1000, 1000, true, false},
+		{"owner read on read-only mount", syscall.Stat_t{Uid: 1000, Mode: 0o400}, 1000, 1000, false, true},
+		{"group rw", syscall.Stat_t{Gid: 20, Mode: 0o660}, 1000, 20, true, true},
+		{"group read on writable mount", syscall.Stat_t{Gid: 20, Mode: 0o640}, 1000, 20, true, false},
+		{"other rw", syscall.Stat_t{Mode: 0o666}, 1000, 1000, true, true},
+		{"group device for outsider", syscall.Stat_t{Gid: 20, Mode: 0o660}, 1000, 1000, true, false},
+		{"owner class wins over group", syscall.Stat_t{Uid: 1000, Gid: 20, Mode: 0o060}, 1000, 20, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := deviceAccessible(&tc.st, tc.uid, tc.gid, tc.writable); got != tc.want {
+				t.Errorf("deviceAccessible = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

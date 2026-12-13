@@ -11,6 +11,7 @@ type Features struct {
 	NewSession       bool
 	DieWithParent    bool
 	CapDrop          bool
+	DevBind          bool
 }
 
 // ParseFeatures detects options from "bwrap --help" output.
@@ -24,5 +25,6 @@ func ParseFeatures(help string) Features {
 		NewSession:       has("--new-session"),
 		DieWithParent:    has("--die-with-parent"),
 		CapDrop:          has("--cap-drop"),
+		DevBind:          has("--dev-bind"),
 	}
 }

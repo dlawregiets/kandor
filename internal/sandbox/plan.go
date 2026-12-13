@@ -49,6 +49,14 @@ func (p *Plan) Bind(src, dest string, writable bool) {
 	p.layers = append(p.layers, layer{dest, true, writable})
 }
 
+// Device binds a device node with --dev-bind, the only bind whose mount
+// allows opening the device; a plain bind is nodev and the node cannot be
+// opened. Like Bind, a later mount of the same path wins.
+func (p *Plan) Device(src, dest string) {
+	p.args = append(p.args, "--dev-bind", src, dest)
+	p.layers = append(p.layers, layer{dest, true, true})
+}
+
 // Tmpfs hides dest behind an empty tmpfs.  Missing paths are skipped.
 func (p *Plan) Tmpfs(dest, mode string) {
 	if _, err := os.Stat(dest); err != nil {

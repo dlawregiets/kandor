@@ -93,9 +93,16 @@ before running them on the host.
   In the default shared mode it can read and modify host sessions and read
   the stored logins; config, state and cache are private copies.
 - **GUI, GPU and devices.** The sandbox gets a minimal `/dev`; there is no
-  X11/Wayland, GPU, audio, FUSE or raw disk access. `--allow-userns` is
-  available for tools (for example headless browsers) that need nested user
-  namespaces, but it weakens the sandbox.
+  X11/Wayland, GPU, audio or FUSE access by default. A device node you
+  mount explicitly (`--rw /dev/ttyACM0`, or `read_write` under `[mounts]`)
+  is passed through with `--dev-bind` so the tool can open it, and host
+  permissions still apply: only your primary uid/gid are mapped into the
+  sandbox, so a device owned by a supplementary group (for example
+  `dialout`) is denied until you grant your user access with a udev
+  `uaccess` rule or an ACL. Do not mount whole-disk device nodes unless
+  you mean it. `--allow-userns` is available for tools (for example
+  headless browsers) that need nested user namespaces, but it weakens the
+  sandbox.
 - **The agent's own permission prompts.** This wrapper isolates the process;
   it does not replace the agent's permission system. Keep using it.
 
