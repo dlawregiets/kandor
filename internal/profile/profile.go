@@ -14,6 +14,7 @@ import (
 
 	"github.com/dlawregiets/kandor/internal/agent"
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/effects"
 )
 
 // XDG holds the host's XDG base directories.
@@ -30,12 +31,16 @@ type XDG struct {
 // in tmpdir for config, state and cache, and the host's data directory for
 // the session database; the temporary directory is removed by cleanup.
 //
-// With dryRun, nothing is created or removed: the paths are computed so a
-// plan can be printed, but the profile and the host are left untouched.
-func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scope string, dryRun bool) (agent.Layout, func(), error) {
+// With Plan effects, nothing is created or removed: the paths are computed
+// so a plan can be printed, but the profile and the host are left untouched.
+// A nil effects means Real.
+func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scope string, fx effects.Effects) (agent.Layout, func(), error) {
+	if fx == nil {
+		fx = effects.Real{}
+	}
 	l := agent.Layout{
 		HostConfig: host.Config, HostData: host.Data, HostState: host.State, HostCache: host.Cache,
-		Isolated: s.Isolated, Seed: s.Seed, DryRun: dryRun,
+		Isolated: s.Isolated, Seed: s.Seed, Effects: fx,
 	}
 	if s.Isolated {
 		if kandorHome == "" {
@@ -48,7 +53,7 @@ func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scop
 		l.ProfileRoot = filepath.Join(root, s.Profile)
 		l.Config, l.Data = filepath.Join(l.ProfileRoot, "config"), filepath.Join(l.ProfileRoot, "data")
 		l.State, l.Cache = filepath.Join(l.ProfileRoot, "state"), filepath.Join(l.ProfileRoot, "cache")
-		if dryRun {
+		if fx.Planning() {
 			return l, func() {}, nil
 		}
 		for _, d := range []string{l.Config, l.Data, l.State, l.Cache} {
@@ -61,14 +66,14 @@ func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scop
 	}
 
 	prefix := fmt.Sprintf("kandor-shared-%d.", uid)
-	if dryRun {
+	if fx.Planning() {
 		// Plan a path without creating it: a dry run writes nothing.
 		shared := filepath.Join(tmpdir, prefix+"dry-run")
 		l.Config, l.State, l.Cache = filepath.Join(shared, "config"), filepath.Join(shared, "state"), filepath.Join(shared, "cache")
 		l.Data = host.Data
 		return l, func() {}, nil
 	}
-	waitStale := removeStaleAsync(tmpdir, prefix)
+	waitStale := removeStaleAsync(tmpdir, prefix, fx)
 	shared, err := os.MkdirTemp(tmpdir, prefix)
 	if err != nil {
 		return agent.Layout{}, nil, fmt.Errorf("cannot create a temporary shared profile")
@@ -97,7 +102,7 @@ func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scop
 // before they could clean up, keeping any whose owning process is alive.
 // The removals run in the background and the returned wait function blocks
 // until they finish, so startup is not delayed by deleting large leftovers.
-func removeStaleAsync(tmpdir, prefix string) func() {
+func removeStaleAsync(tmpdir, prefix string, fx effects.Effects) func() {
 	var stale []string
 	entries, err := os.ReadDir(tmpdir)
 	if err == nil {
@@ -126,7 +131,7 @@ func removeStaleAsync(tmpdir, prefix string) func() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			os.RemoveAll(dir)
+			fx.RemoveAll(dir)
 		}()
 	}
 	return wg.Wait

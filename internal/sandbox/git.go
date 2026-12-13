@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dlawregiets/kandor/internal/effects"
 	"github.com/dlawregiets/kandor/internal/paths"
 )
 
@@ -204,8 +205,12 @@ func firstLine(path string) (string, bool) {
 // directories becomes a mount point or a read-only file, because a mount
 // point cannot be renamed: otherwise the sandbox could move .git aside, or
 // rewrite a .git file or commondir, and swap in a repository of its own.
-// A dry run plans the same mounts but does not create the hooks directory.
-func (g *GitState) Protect(p *Plan, project string, warn func(string), dryRun bool) {
+// Planning effects plan the same mounts but do not create the hooks
+// directory.  A nil effects means Real.
+func (g *GitState) Protect(p *Plan, project string, warn func(string), fx effects.Effects) {
+	if fx == nil {
+		fx = effects.Real{}
+	}
 	dotgit := filepath.Join(project, ".git")
 	if isFile(dotgit) {
 		p.RO(dotgit, dotgit)
@@ -219,9 +224,9 @@ func (g *GitState) Protect(p *Plan, project string, warn func(string), dryRun bo
 
 	hooks := filepath.Join(g.Common, "hooks")
 	if !isDir(hooks) {
-		if dryRun {
+		if fx.Planning() {
 			warn("dry run: " + hooks + " does not exist yet; a real run creates it")
-		} else if err := os.MkdirAll(hooks, 0o755); err != nil {
+		} else if err := fx.MkdirAll(hooks, 0o755); err != nil {
 			warn(fmt.Sprintf("cannot create %s; git hooks are not protected", hooks))
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/effects"
 	"github.com/dlawregiets/kandor/internal/paths"
 )
 
@@ -72,7 +73,7 @@ func testHome(t *testing.T) string {
 
 func TestMaterializeEmpty(t *testing.T) {
 	var warnings []string
-	if binds := materialize(Spec{}, t.TempDir(), t.TempDir(), paths.Host{Home: t.TempDir()}, false, false, func(w string) { warnings = append(warnings, w) }); len(binds) != 0 {
+	if binds := materialize(Spec{}, t.TempDir(), t.TempDir(), paths.Host{Home: t.TempDir()}, effects.Real{}, false, func(w string) { warnings = append(warnings, w) }); len(binds) != 0 {
 		t.Errorf("empty spec produced %d binds", len(binds))
 	}
 	if len(warnings) != 0 {
@@ -91,7 +92,7 @@ func TestMaterializeModes(t *testing.T) {
 		Copy:     []string{"~/.claude", "~/.claude.json"},
 		Private:  []string{"~/.pi", "/nowhere/private-dir"},
 	}
-	binds := materialize(spec, store, t.TempDir(), paths.Host{Home: home}, false, false, warn)
+	binds := materialize(spec, store, t.TempDir(), paths.Host{Home: home}, effects.Real{}, false, warn)
 	byDest := map[string]Bind{}
 	for _, b := range binds {
 		byDest[b.Dest] = b
@@ -136,7 +137,7 @@ func TestStoreDirMigratesLegacyName(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(legacy, "state"), []byte("kept"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got := storeDir(storeRoot, "/nowhere/private-dir", "/h", false)
+	got := storeDir(storeRoot, "/nowhere/private-dir", "/h", effects.Real{})
 	want := filepath.Join(storeRoot, "abs%2Fnowhere%2Fprivate-dir")
 	if got != want {
 		t.Fatalf("storeDir = %q, want %q", got, want)
@@ -153,7 +154,7 @@ func TestStoreDirMigratesLegacyName(t *testing.T) {
 	if err := os.MkdirAll(legacy2, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if got := storeDir(storeRoot, "/opt/x", "/h", true); got != filepath.Join(storeRoot, "abs%2Fopt%2Fx") {
+	if got := storeDir(storeRoot, "/opt/x", "/h", effects.Plan{}); got != filepath.Join(storeRoot, "abs%2Fopt%2Fx") {
 		t.Errorf("dry-run storeDir = %q", got)
 	}
 	if _, err := os.Lstat(legacy2); err != nil {
@@ -241,7 +242,7 @@ func TestMaterializeDryRunCopiesNothing(t *testing.T) {
 	binds := materialize(Spec{
 		Copy:    []string{"~/.claude"},
 		Private: []string{"~/.pi"},
-	}, store, t.TempDir(), paths.Host{Home: home}, true, false, func(string) {})
+	}, store, t.TempDir(), paths.Host{Home: home}, effects.Plan{}, false, func(string) {})
 	if len(binds) != 2 {
 		t.Errorf("binds = %+v", binds)
 	}
@@ -257,7 +258,7 @@ func TestMaterializeParentBeforeChild(t *testing.T) {
 		Copy:  []string{"~/.pi"},
 		Share: []string{"~/.pi/agent/sessions", "~/.pi/agent/bin"},
 	}
-	binds := materialize(spec, store, t.TempDir(), paths.Host{Home: home}, false, false, func(string) {})
+	binds := materialize(spec, store, t.TempDir(), paths.Host{Home: home}, effects.Real{}, false, func(string) {})
 	if len(binds) != 3 {
 		t.Fatalf("binds = %+v", binds)
 	}
@@ -281,7 +282,7 @@ func TestMaterializeShareCreatesMissingDir(t *testing.T) {
 	if _, err := os.Stat(missing); err == nil {
 		t.Fatal("fixture already has bin")
 	}
-	binds := materialize(Spec{Share: []string{"~/.pi/agent/bin"}}, store, t.TempDir(), paths.Host{Home: home}, false, false, func(string) {})
+	binds := materialize(Spec{Share: []string{"~/.pi/agent/bin"}}, store, t.TempDir(), paths.Host{Home: home}, effects.Real{}, false, func(string) {})
 	if len(binds) != 1 {
 		t.Fatalf("binds = %+v", binds)
 	}
@@ -290,7 +291,7 @@ func TestMaterializeShareCreatesMissingDir(t *testing.T) {
 	}
 	// A dry run plans without creating it.
 	other := filepath.Join(home, ".pi/agent/other")
-	binds = materialize(Spec{Share: []string{"~/.pi/agent/other"}}, store, t.TempDir(), paths.Host{Home: home}, true, false, func(string) {})
+	binds = materialize(Spec{Share: []string{"~/.pi/agent/other"}}, store, t.TempDir(), paths.Host{Home: home}, effects.Plan{}, false, func(string) {})
 	if _, err := os.Stat(other); err == nil {
 		t.Error("dry-run created a share directory")
 	}
@@ -307,7 +308,7 @@ func TestMaterializeIsolatedSharesAreCopied(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(share, "s.jsonl"), []byte("x"), 0o644)
 	store := t.TempDir()
-	binds := materialize(Spec{Share: []string{"~/.pi/agent/sessions"}}, store, t.TempDir(), paths.Host{Home: home}, false, true, func(string) {})
+	binds := materialize(Spec{Share: []string{"~/.pi/agent/sessions"}}, store, t.TempDir(), paths.Host{Home: home}, effects.Real{}, true, func(string) {})
 	if len(binds) != 1 {
 		t.Fatalf("binds = %+v", binds)
 	}
@@ -325,7 +326,7 @@ func TestMaterializeIsolatedSharesAreCopied(t *testing.T) {
 func TestMaterializeCache(t *testing.T) {
 	home := testHome(t)
 	store, cacheRoot := t.TempDir(), t.TempDir()
-	binds := materialize(Spec{Cache: []string{"~/.pi/agent/bin"}}, store, cacheRoot, paths.Host{Home: home}, false, false, func(string) {})
+	binds := materialize(Spec{Cache: []string{"~/.pi/agent/bin"}}, store, cacheRoot, paths.Host{Home: home}, effects.Real{}, false, func(string) {})
 	if len(binds) != 1 {
 		t.Fatalf("binds = %+v", binds)
 	}
@@ -358,7 +359,7 @@ func TestMaterializeCopySkipsOverriddenChildren(t *testing.T) {
 		Share: []string{"~/.pi/agent/sessions"},
 		Cache: []string{"~/.pi/agent/bin"},
 	}
-	materialize(spec, store, t.TempDir(), paths.Host{Home: home}, false, false, func(string) {})
+	materialize(spec, store, t.TempDir(), paths.Host{Home: home}, effects.Real{}, false, func(string) {})
 	copied := filepath.Join(store, ".pi/agent")
 	if _, err := os.Stat(filepath.Join(copied, "sessions")); err == nil {
 		t.Error("session history was copied before being overridden")
@@ -385,14 +386,14 @@ func TestMaterializeRejectsBroadPaths(t *testing.T) {
 		Private:  []string{"~"},
 		Cache:    []string{"~"},
 	}
-	binds := materialize(spec, t.TempDir(), t.TempDir(), paths.Host{Home: home}, false, false, warn)
+	binds := materialize(spec, t.TempDir(), t.TempDir(), paths.Host{Home: home}, effects.Real{}, false, warn)
 	if len(binds) != 0 {
 		t.Errorf("broad paths were materialized: %+v", binds)
 	}
 	// A path that only resolves to a broad location through a symlink is
 	// rejected after resolution.
 	binds = materialize(Spec{ReadOnly: []string{"~/rootlink"}}, t.TempDir(), t.TempDir(),
-		paths.Host{Home: home}, false, false, warn)
+		paths.Host{Home: home}, effects.Real{}, false, warn)
 	if len(binds) != 0 {
 		t.Errorf("a symlink to / was materialized: %+v", binds)
 	}

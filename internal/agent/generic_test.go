@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/effects"
 	"github.com/dlawregiets/kandor/internal/paths"
 )
 
@@ -43,7 +44,7 @@ func TestGenericAgent(t *testing.T) {
 	// shared sessions directory is bound (and planned, not created).
 	home := t.TempDir()
 	st, err := ag.Prepare(Layout{
-		DryRun: true, Cache: t.TempDir(), HostCache: t.TempDir(),
+		Effects: effects.Plan{}, Cache: t.TempDir(), HostCache: t.TempDir(),
 		Host: paths.Host{Home: home},
 	}, func(string) {})
 	if err != nil || !hasBind(st.Binds, filepath.Join(home, ".pi", "agent", "sessions")) {
@@ -180,7 +181,7 @@ func TestGenericPrepareScratchDir(t *testing.T) {
 	}
 
 	// A dry run plans the same directory without creating it.
-	dry := Layout{HostCache: t.TempDir(), Cache: t.TempDir(), DryRun: true, Host: paths.Host{Home: t.TempDir()}}
+	dry := Layout{HostCache: t.TempDir(), Cache: t.TempDir(), Effects: effects.Plan{}, Host: paths.Host{Home: t.TempDir()}}
 	state, err = For("pi", config.AgentSection{}).Prepare(dry, func(string) {})
 	if err != nil {
 		t.Fatal(err)

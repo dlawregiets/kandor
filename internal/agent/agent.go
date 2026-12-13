@@ -3,7 +3,10 @@
 // behind the Agent interface so the sandbox planner stays agent-neutral.
 package agent
 
-import "github.com/dlawregiets/kandor/internal/paths"
+import (
+	"github.com/dlawregiets/kandor/internal/effects"
+	"github.com/dlawregiets/kandor/internal/paths"
+)
 
 // Bind is a mount the agent needs.
 type Bind struct {
@@ -35,13 +38,23 @@ type Layout struct {
 	// against (home, runtime directory, uid).
 	Host           paths.Host
 	Isolated, Seed bool
-	// DryRun plans the run without creating, copying or writing anything.
-	DryRun bool
+	// Effects is the run's host-write behaviour: Real writes, Plan (a dry
+	// run) writes nothing.  Nil means Real.
+	Effects effects.Effects
 	// ProfileRoot is the isolated profile's directory ("" in shared mode).
 	ProfileRoot string
 	// Writable reports whether a host path is explicitly mounted read-write
 	// (nil means none is).
 	Writable func(path string) bool
+}
+
+// fx returns the layout's effects, defaulting a nil to Real so a zero
+// Layout behaves like a real run.
+func (l Layout) fx() effects.Effects {
+	if l.Effects != nil {
+		return l.Effects
+	}
+	return effects.Real{}
 }
 
 // State is what an agent needs from the sandbox after Prepare.

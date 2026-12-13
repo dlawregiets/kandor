@@ -17,6 +17,7 @@ import (
 	"github.com/dlawregiets/kandor/internal/agent"
 	"github.com/dlawregiets/kandor/internal/cli"
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/effects"
 	"github.com/dlawregiets/kandor/internal/paths"
 	"github.com/dlawregiets/kandor/internal/profile"
 	runner "github.com/dlawregiets/kandor/internal/run"
@@ -287,7 +288,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	// are cleaned up (deferred calls run in reverse, so the guard stops last).
 	guard := runner.NewGuard()
 	defer guard.Stop()
-	layout, cleanup, err := profile.Setup(s, host, kandorHome, tmpdir, uid, profileScope(agentName), req.DryRun)
+	var fx effects.Effects = effects.Real{}
+	if req.DryRun {
+		fx = effects.Plan{}
+	}
+	layout, cleanup, err := profile.Setup(s, host, kandorHome, tmpdir, uid, profileScope(agentName), fx)
 	if err != nil {
 		return o.fail(err)
 	}
@@ -335,7 +340,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		XDGConfig:  host.Config,
 		Getenv:     os.Getenv,
 		Warn:       o.warn,
-		DryRun:     req.DryRun,
+		Effects:    fx,
 	})
 	if err != nil {
 		return o.fail(err)

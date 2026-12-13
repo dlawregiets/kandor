@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"github.com/dlawregiets/kandor/internal/effects"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -33,7 +34,7 @@ func (e *env) discover(t *testing.T, protect bool) ([]string, GitState) {
 	p := NewPlan(e.in.Features)
 	g := DiscoverGit(e.project, e.in.Host, p, e.in.Warn)
 	if protect && g.Trusted {
-		g.Protect(p, e.project, e.in.Warn, false)
+		g.Protect(p, e.project, e.in.Warn, effects.Real{})
 	}
 	return p.Args(), g
 }
@@ -288,7 +289,7 @@ func TestGitProtectDryRunCreatesNoHooks(t *testing.T) {
 	}
 	g := GitState{Common: common, Dir: common, Trusted: true}
 	p := NewPlan(Features{})
-	g.Protect(p, project, func(string) {}, true)
+	g.Protect(p, project, func(string) {}, effects.Plan{})
 	if _, err := os.Stat(filepath.Join(common, "hooks")); err == nil {
 		t.Error("dry-run created the hooks directory")
 	}

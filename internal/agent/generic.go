@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/effects"
 )
 
 // generic is a config-defined agent: no bespoke behavior, just the declared
@@ -42,17 +43,15 @@ func (g generic) Prepare(l Layout, warn func(string)) (State, error) {
 		root := filepath.Join(l.HostCache, "kandor", g.spec.Name)
 		// dir creates one kandor-owned persistent directory, pruning entries
 		// older than keep when keep is positive.
+		fx := l.fx()
 		dir := func(name string, keep time.Duration) string {
 			path := filepath.Join(root, name)
-			if l.DryRun {
-				return path
-			}
-			if err := os.MkdirAll(path, 0o755); err != nil {
+			if err := fx.MkdirAll(path, 0o755); err != nil {
 				warn(fmt.Sprintf("cannot create %s: %v", path, err))
 				return ""
 			}
 			if keep > 0 {
-				prune(path, keep)
+				prune(path, keep, fx)
 			}
 			return path
 		}
@@ -85,7 +84,7 @@ const scratchKeep = 14 * 24 * time.Hour
 // a directory's own mod-time does not change when a file inside it is
 // rewritten, so checking only the top level would delete entries a
 // concurrent run is still using.
-func prune(dir string, keep time.Duration) {
+func prune(dir string, keep time.Duration, fx effects.Effects) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
@@ -95,7 +94,7 @@ func prune(dir string, keep time.Duration) {
 		if !stale(filepath.Join(dir, e.Name()), cutoff) {
 			continue
 		}
-		os.RemoveAll(filepath.Join(dir, e.Name()))
+		fx.RemoveAll(filepath.Join(dir, e.Name()))
 	}
 }
 

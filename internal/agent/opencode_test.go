@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"github.com/dlawregiets/kandor/internal/effects"
 	"os"
 	"path/filepath"
 	"slices"
@@ -282,7 +283,7 @@ func TestPrepareIsolatedIgnoresWritable(t *testing.T) {
 
 func TestPrepareDryRunCreatesNothing(t *testing.T) {
 	f := newFixture(t, true)
-	f.layout.DryRun = true
+	f.layout.Effects = effects.Plan{}
 	st := f.prepare(t)
 	if _, err := os.Stat(f.layout.Config); err == nil {
 		t.Error("dry-run created the config directory")

@@ -2,12 +2,13 @@ package agent
 
 import (
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/dlawregiets/kandor/internal/effects"
 )
 
 // OpenCode is https://opencode.ai.  Its resolved spec is empty; For
@@ -153,13 +154,11 @@ func (opencode) Command(bin string, args []string) ([]string, error) {
 // In a dry run, Prepare only plans: it creates nothing, copies nothing and
 // writes no service files, but returns the same binds and masks.
 func (o opencode) Prepare(l Layout, warn func(string)) (State, error) {
+	fx := l.fx()
 	dirs := []string{l.Config, l.Data, l.State, l.Cache}
 	for i, d := range dirs {
 		dirs[i] = filepath.Join(d, "opencode")
-		if l.DryRun {
-			continue
-		}
-		if err := os.MkdirAll(dirs[i], 0o755); err != nil {
+		if err := fx.MkdirAll(dirs[i], 0o755); err != nil {
 			return State{}, fmt.Errorf("cannot create OpenCode's config/data/state/cache directories")
 		}
 	}
@@ -190,13 +189,13 @@ func (o opencode) Prepare(l Layout, warn func(string)) (State, error) {
 
 	hostConfig := filepath.Join(l.HostConfig, "opencode")
 	switch {
-	case l.DryRun:
+	case fx.Planning():
 		// Plan only: the real run seeds a profile or a temporary copy.
 	case l.Isolated && l.Seed:
 		marker := filepath.Join(configDir, ".kandor-seeded")
 		if _, err := os.Stat(marker); err != nil {
-			copyConfig(hostConfig, configDir, "sandbox profile", nil, warn)
-			os.WriteFile(marker, nil, 0o644)
+			copyConfig(hostConfig, configDir, "sandbox profile", nil, warn, fx)
+			fx.WriteFile(marker, nil, 0o644)
 		}
 	case !l.Isolated:
 		if !direct[0] {
@@ -204,7 +203,7 @@ func (o opencode) Prepare(l Layout, warn func(string)) (State, error) {
 			// of megabytes; copying it dominated every shared-mode run.
 			// Mount the host's read-only instead: the temporary copy is
 			// discarded at exit, so installs into it never persisted anyway.
-			copyConfig(hostConfig, configDir, "shared sandbox profile", map[string]bool{"node_modules": true}, warn)
+			copyConfig(hostConfig, configDir, "shared sandbox profile", map[string]bool{"node_modules": true}, warn, fx)
 		}
 		var copies []string
 		for i, name := range []string{0: "config", 2: "state", 3: "cache"} {
@@ -219,7 +218,7 @@ func (o opencode) Prepare(l Layout, warn func(string)) (State, error) {
 		warn(msg)
 	}
 
-	if !l.DryRun {
+	if !fx.Planning() {
 		writeServiceFiles(configDir, stateDir, warn)
 	}
 	// The host's service files hold its service's password and URL.  With
@@ -273,6 +272,11 @@ func writeServiceFiles(configDir, stateDir string, warn func(string)) {
 	}
 }
 
+func isDir(path string) bool {
+	st, err := os.Stat(path)
+	return err == nil && st.IsDir()
+}
+
 func freePort() (int, error) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -282,7 +286,7 @@ func freePort() (int, error) {
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 
-func copyConfig(src, dst, what string, skip map[string]bool, warn func(string)) {
+func copyConfig(src, dst, what string, skip map[string]bool, warn func(string), fx effects.Effects) {
 	entries, err := os.ReadDir(src)
 	if err != nil {
 		return
@@ -292,72 +296,8 @@ func copyConfig(src, dst, what string, skip map[string]bool, warn func(string)) 
 			continue
 		}
 		from := filepath.Join(src, e.Name())
-		if err := copyTree(from, filepath.Join(dst, e.Name())); err != nil {
+		if err := fx.CopyTree(from, filepath.Join(dst, e.Name()), nil); err != nil {
 			warn(fmt.Sprintf("could not copy %s into the %s", from, what))
 		}
 	}
-}
-
-// copyTree copies like "cp -aL": symlinks are followed and modes and
-// modification times are kept.
-func copyTree(src, dst string) error {
-	return copyTreeSkip(src, dst, nil)
-}
-
-// copyTreeSkip is copyTree but omits paths in skip (absolute source paths,
-// which are mounted separately and would otherwise be copied and discarded).
-// The root itself is always copied; skip applies below it.
-func copyTreeSkip(src, dst string, skip map[string]bool) error {
-	st, err := os.Stat(src)
-	if err != nil {
-		return err
-	}
-	switch {
-	case st.IsDir():
-		if err := os.MkdirAll(dst, st.Mode().Perm()|0o700); err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(src)
-		if err != nil {
-			return err
-		}
-		var firstErr error
-		for _, e := range entries {
-			child := filepath.Join(src, e.Name())
-			if skip[child] {
-				continue
-			}
-			if err := copyTreeSkip(child, filepath.Join(dst, e.Name()), skip); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-		os.Chmod(dst, st.Mode().Perm())
-		os.Chtimes(dst, st.ModTime(), st.ModTime())
-		return firstErr
-	case st.Mode().IsRegular():
-		in, err := os.Open(src)
-		if err != nil {
-			return err
-		}
-		defer in.Close()
-		os.Remove(dst)
-		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, st.Mode().Perm())
-		if err != nil {
-			return err
-		}
-		if _, err := io.Copy(out, in); err != nil {
-			out.Close()
-			return err
-		}
-		if err := out.Close(); err != nil {
-			return err
-		}
-		return os.Chtimes(dst, st.ModTime(), st.ModTime())
-	}
-	return nil // sockets, devices and pipes are skipped
-}
-
-func isDir(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
 }

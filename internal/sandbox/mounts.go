@@ -11,6 +11,7 @@ import (
 
 	"github.com/dlawregiets/kandor/internal/agent"
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/effects"
 	"github.com/dlawregiets/kandor/internal/paths"
 )
 
@@ -28,8 +29,16 @@ type Input struct {
 	XDGConfig string
 	Getenv    func(string) string
 	Warn      func(string)
-	// DryRun plans without creating files (mask placeholders, git hooks).
-	DryRun bool
+	// Effects is the run's host-write behaviour (mask placeholders, git
+	// hooks).  Nil means Real.
+	Effects effects.Effects
+}
+
+func (in Input) fx() effects.Effects {
+	if in.Effects != nil {
+		return in.Effects
+	}
+	return effects.Real{}
 }
 
 // Result carries what later steps need from the mount planner.
@@ -106,7 +115,7 @@ func BuildMounts(p *Plan, in Input) (Result, error) {
 
 	r.Git = DiscoverGit(project, h, p, in.Warn)
 	if s.ProtectGit && r.Git.Trusted {
-		r.Git.Protect(p, project, in.Warn, in.DryRun)
+		r.Git.Protect(p, project, in.Warn, in.fx())
 	}
 	if s.ProtectGit {
 		if _, err := os.Lstat(filepath.Join(project, ".git")); err != nil {
@@ -250,7 +259,7 @@ func BuildMounts(p *Plan, in Input) (Result, error) {
 
 	// Last, so no mount above can uncover them.
 	for _, m := range in.AgentMasks {
-		if err := mask(p, m, in.DryRun); err != nil {
+		if err := mask(p, m, in.fx()); err != nil {
 			return Result{}, err
 		}
 	}
@@ -259,8 +268,8 @@ func BuildMounts(p *Plan, in Input) (Result, error) {
 
 // mask covers m.Dest with m.Src wherever the planned mounts make it visible:
 // at its own path and at its resolved path, which is where extra mounts put
-// a symlinked directory.  A dry run skips the placeholder write.
-func mask(p *Plan, m agent.Mask, dryRun bool) error {
+// a symlinked directory.  Planning effects skip the placeholder write.
+func mask(p *Plan, m agent.Mask, fx effects.Effects) error {
 	dests := []string{m.Dest}
 	if dir, err := paths.Resolve(filepath.Dir(m.Dest)); err == nil {
 		if resolved := filepath.Join(dir, filepath.Base(m.Dest)); resolved != m.Dest {
@@ -273,17 +282,10 @@ func mask(p *Plan, m agent.Mask, dryRun bool) error {
 			continue
 		}
 		if _, err := os.Lstat(dest); err != nil {
-			if !writable || dryRun {
+			if !writable || fx.Planning() {
 				continue
 			}
-			f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-			if err == nil {
-				_, err = f.WriteString(m.Placeholder)
-				if cerr := f.Close(); err == nil {
-					err = cerr
-				}
-			}
-			if err != nil {
+			if err := fx.CreateExclusive(dest, []byte(m.Placeholder), 0o600); err != nil {
 				return fmt.Errorf("cannot create %s to keep the sandbox from writing it: %v", dest, err)
 			}
 		}

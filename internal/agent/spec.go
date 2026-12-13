@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/effects"
 	"github.com/dlawregiets/kandor/internal/paths"
 )
 
@@ -153,18 +154,18 @@ func appendUnique(dst, src []string) []string {
 // the host paths for ~ expansion and broad-path checks.  Missing host paths
 // are skipped with a warning so a fresh machine does not fail the run,
 // except share paths, which are created (share names state directories, not
-// files).  With dryRun, the binds are planned but nothing is copied or
-// created.  With isolated, share paths are seeded into the profile instead
-// of exposed read-write.
+// files).  With Plan effects, the binds are planned but nothing is copied
+// or created.  With isolated, share paths are seeded into the profile
+// instead of exposed read-write.
 // materializeFor is materialize with the store roots derived from l:
 // private copies under the layout's cache, persistent caches under the
 // host cache's kandor directory for this agent.
 func (s Spec) materializeFor(l Layout, warn func(string)) []Bind {
 	return materialize(s, filepath.Join(l.Cache, s.Name, "paths"),
-		filepath.Join(l.HostCache, "kandor", s.Name), l.Host, l.DryRun, l.Isolated, warn)
+		filepath.Join(l.HostCache, "kandor", s.Name), l.Host, l.fx(), l.Isolated, warn)
 }
 
-func materialize(spec Spec, storeRoot, cacheRoot string, host paths.Host, dryRun, isolated bool, warn func(string)) []Bind {
+func materialize(spec Spec, storeRoot, cacheRoot string, host paths.Host, fx effects.Effects, isolated bool, warn func(string)) []Bind {
 	var binds []Bind
 	home := host.Home
 	bind := func(src, dest string, writable bool) {
@@ -224,9 +225,9 @@ func materialize(spec Spec, storeRoot, cacheRoot string, host paths.Host, dryRun
 		}
 	}
 	copyInto := func(resolved string) {
-		store := storeDir(storeRoot, resolved, home, dryRun)
-		if _, err := os.Lstat(store); err != nil && !dryRun {
-			if err := copyTreeSkip(resolved, store, overridden); err != nil {
+		store := storeDir(storeRoot, resolved, home, fx)
+		if _, err := os.Lstat(store); err != nil {
+			if err := fx.CopyTree(resolved, store, overridden); err != nil {
 				warn(fmt.Sprintf("cannot copy %s into the profile: %v", resolved, err))
 				return
 			}
@@ -242,16 +243,16 @@ func materialize(spec Spec, storeRoot, cacheRoot string, host paths.Host, dryRun
 		// yet (pi downloads helper binaries and writes sessions there), so
 		// the mount is not silently skipped on the first run.
 		if _, err := os.Lstat(exp); err != nil {
-			if dryRun {
+			if fx.Planning() {
 				warn(fmt.Sprintf("dry run: %s does not exist yet; a real run creates it", exp))
-			} else if err := os.MkdirAll(exp, 0o700); err != nil {
+			} else if err := fx.MkdirAll(exp, 0o700); err != nil {
 				warn(fmt.Sprintf("cannot create %s: %v", exp, err))
 				continue
 			}
 		}
 		resolved, err := paths.Resolve(exp)
 		if err != nil {
-			// A dry run may not create the directory it plans to bind.
+			// Planning creates no directory to resolve yet.
 			resolved = paths.ResolveMaybe(exp, home)
 		}
 		if !resolvedOK(raw, resolved) {
@@ -285,12 +286,10 @@ func materialize(spec Spec, storeRoot, cacheRoot string, host paths.Host, dryRun
 		if !resolvedOK(raw, resolved) {
 			continue
 		}
-		store := storeDir(storeRoot, resolved, home, dryRun)
-		if !dryRun {
-			if err := os.MkdirAll(store, 0o755); err != nil {
-				warn(fmt.Sprintf("cannot create the profile directory for %s: %v", resolved, err))
-				continue
-			}
+		store := storeDir(storeRoot, resolved, home, fx)
+		if err := fx.MkdirAll(store, 0o755); err != nil {
+			warn(fmt.Sprintf("cannot create the profile directory for %s: %v", resolved, err))
+			continue
 		}
 		bind(store, resolved, true)
 	}
@@ -303,12 +302,10 @@ func materialize(spec Spec, storeRoot, cacheRoot string, host paths.Host, dryRun
 		if !resolvedOK(raw, resolved) {
 			continue
 		}
-		dir := storeDir(cacheRoot, resolved, home, dryRun)
-		if !dryRun {
-			if err := os.MkdirAll(dir, 0o755); err != nil {
-				warn(fmt.Sprintf("cannot create the cache for %s: %v", resolved, err))
-				continue
-			}
+		dir := storeDir(cacheRoot, resolved, home, fx)
+		if err := fx.MkdirAll(dir, 0o755); err != nil {
+			warn(fmt.Sprintf("cannot create the cache for %s: %v", resolved, err))
+			continue
 		}
 		bind(dir, resolved, true)
 	}
@@ -341,20 +338,16 @@ func storeRel(resolved, home string) string {
 // storeDir is the store path for resolved under root, moving a store left
 // behind by the pre-percent-encoding name ("abs_etc_foo") to the current
 // one ("abs%2Fetc%2Ffoo") on first use, so existing state is kept instead
-// of being re-copied from the host.  A dry run plans the path but moves
-// nothing.
-func storeDir(root, resolved, home string, dryRun bool) string {
+// of being re-copied from the host.  Planning effects move nothing.
+func storeDir(root, resolved, home string, fx effects.Effects) string {
 	store := filepath.Join(root, storeRel(resolved, home))
-	if dryRun {
-		return store
-	}
 	if _, err := os.Lstat(store); err == nil {
 		return store
 	}
 	if legacy := legacyStoreRel(resolved, home); legacy != "" {
 		legacyPath := filepath.Join(root, legacy)
 		if _, err := os.Lstat(legacyPath); err == nil {
-			_ = os.Rename(legacyPath, store)
+			_ = fx.Rename(legacyPath, store)
 		}
 	}
 	return store
