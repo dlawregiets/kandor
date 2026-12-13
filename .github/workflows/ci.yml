@@ -44,6 +44,7 @@ jobs:
         run: go mod tidy -diff
 
       - name: Set up bubblewrap
+        id: capabilities
         run: |
           if ! command -v bwrap >/dev/null 2>&1; then
             sudo apt-get update
@@ -54,9 +55,17 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 2>/dev/null || true
           sudo sysctl -w kernel.unprivileged_userns_clone=1 2>/dev/null || true
           if bwrap --ro-bind / / --unshare-user-try -- /bin/true; then
+            echo "bwrap_ok=true" >> "$GITHUB_OUTPUT"
             echo "bwrap can create user namespaces"
           else
+            echo "bwrap_ok=false" >> "$GITHUB_OUTPUT"
             echo "::warning::bwrap cannot create user namespaces on this runner; tests that need it will be skipped"
+          fi
+          if command -v opencode >/dev/null 2>&1; then
+            echo "opencode_ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "opencode_ok=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::opencode is not installed on this runner; smoke tests will be skipped"
           fi
 
       - name: Vet
@@ -64,6 +73,15 @@ jobs:
 
       - name: Test
         run: go test -race -shuffle=on -count=1 ./...
+
+      # Stock ubuntu-latest ships no opencode, so this step is skipped there
+      # by design: the gate probes for both tools rather than installing a
+      # third-party agent binary in CI. It runs wherever both are present.
+      - name: Smoke tests
+        if: steps.capabilities.outputs.bwrap_ok == 'true' && steps.capabilities.outputs.opencode_ok == 'true'
+        run: |
+          make build
+          ./tests/smoke.sh
 
   build:
     name: Build linux/${{ matrix.arch }}
