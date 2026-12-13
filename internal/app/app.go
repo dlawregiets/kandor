@@ -308,21 +308,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	layout.Writable = writableMounts(s.Mounts)
+	layout.Host = paths.Host{Home: home, RuntimeDir: runtimeDir, UID: uid}
 	state := agent.State{}
 	if !req.Exec {
 		var err error
 		if state, err = ag.Prepare(layout, o.warn); err != nil {
 			return o.fail(err)
 		}
-		// Host-state paths declared by [agents.<name>] (built-in defaults
-		// plus the merged user, section and project layers) become extra
-		// binds.
-		spec := agent.Resolve(ag.Name(), s.Agent)
-		state.Binds = append(state.Binds,
-			agent.Materialize(spec, filepath.Join(layout.Cache, ag.Name(), "paths"),
-				filepath.Join(layout.HostCache, "kandor", ag.Name()),
-				paths.Host{Home: home, RuntimeDir: runtimeDir, UID: uid},
-				req.DryRun, layout.Isolated, o.warn)...)
 	}
 
 	newSession, explicit := sandbox.NewSessionDefault(s.NewSession, sandbox.TIOCSTIPath)

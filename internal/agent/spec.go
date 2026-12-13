@@ -13,7 +13,7 @@ import (
 
 // Spec is the resolved per-agent behavior: identity plus host-state paths.
 // Built-in defaults merge with the user's [agents.<name>] section in
-// Resolve; Materialize turns the paths into sandbox binds.
+// Resolve; materialize turns the paths into sandbox binds.
 type Spec struct {
 	Name        string
 	Binary      string // "" means Name
@@ -41,8 +41,8 @@ type Spec struct {
 var builtinSpecs = []Spec{
 	{
 		Name:        OpenCode.Name(),
-		Subcommands: slices.Clone(opencodeSubcommands),
-		EnvExclude:  slices.Clone(opencodeExcluded),
+		Subcommands: opencodeSubcommands,
+		EnvExclude:  opencodeExcluded,
 	},
 	{
 		// Probed against Claude Code 2.1 (claude --help and its binary).
@@ -103,6 +103,15 @@ var builtinSpecs = []Spec{
 func builtin(name string) (Spec, bool) {
 	for _, s := range builtinSpecs {
 		if s.Name == name {
+			// Clone the lists: Resolve appends to them, and the built-in
+			// entries share backing arrays with the adapters' own lists.
+			s.Subcommands = slices.Clone(s.Subcommands)
+			s.Share = slices.Clone(s.Share)
+			s.Copy = slices.Clone(s.Copy)
+			s.Private = slices.Clone(s.Private)
+			s.Cache = slices.Clone(s.Cache)
+			s.ReadOnly = slices.Clone(s.ReadOnly)
+			s.EnvExclude = slices.Clone(s.EnvExclude)
 			return s, true
 		}
 	}
@@ -139,7 +148,7 @@ func appendUnique(dst, src []string) []string {
 	return dst
 }
 
-// Materialize turns spec paths into binds.  storeRoot holds the profile's
+// materialize turns spec paths into binds.  storeRoot holds the profile's
 // private copies (persistent when isolated, temporary when shared); host is
 // the host paths for ~ expansion and broad-path checks.  Missing host paths
 // are skipped with a warning so a fresh machine does not fail the run,
@@ -147,7 +156,15 @@ func appendUnique(dst, src []string) []string {
 // files).  With dryRun, the binds are planned but nothing is copied or
 // created.  With isolated, share paths are seeded into the profile instead
 // of exposed read-write.
-func Materialize(spec Spec, storeRoot, cacheRoot string, host paths.Host, dryRun, isolated bool, warn func(string)) []Bind {
+// materializeFor is materialize with the store roots derived from l:
+// private copies under the layout's cache, persistent caches under the
+// host cache's kandor directory for this agent.
+func (s Spec) materializeFor(l Layout, warn func(string)) []Bind {
+	return materialize(s, filepath.Join(l.Cache, s.Name, "paths"),
+		filepath.Join(l.HostCache, "kandor", s.Name), l.Host, l.DryRun, l.Isolated, warn)
+}
+
+func materialize(spec Spec, storeRoot, cacheRoot string, host paths.Host, dryRun, isolated bool, warn func(string)) []Bind {
 	var binds []Bind
 	home := host.Home
 	bind := func(src, dest string, writable bool) {

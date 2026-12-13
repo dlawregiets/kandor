@@ -3,6 +3,8 @@
 // behind the Agent interface so the sandbox planner stays agent-neutral.
 package agent
 
+import "github.com/dlawregiets/kandor/internal/paths"
+
 // Bind is a mount the agent needs.
 type Bind struct {
 	Src, Dest string
@@ -29,7 +31,10 @@ type EnvVar struct {
 type Layout struct {
 	Config, Data, State, Cache                 string
 	HostConfig, HostData, HostState, HostCache string
-	Isolated, Seed                             bool
+	// Host is the host location materialisation expands and checks paths
+	// against (home, runtime directory, uid).
+	Host           paths.Host
+	Isolated, Seed bool
 	// DryRun plans the run without creating, copying or writing anything.
 	DryRun bool
 	// ProfileRoot is the isolated profile's directory ("" in shared mode).

@@ -34,43 +34,42 @@ func (g generic) ExcludeEnv(name string) bool {
 	return false
 }
 
-// Prepare provides the persistent caches a generic agent asks for.  Host
-// state itself arrives through Materialize, which app applies from the
-// merged spec after Prepare.
+// Prepare provides the persistent caches a generic agent asks for, then
+// materialises its declared host-state paths into binds.
 func (g generic) Prepare(l Layout, warn func(string)) (State, error) {
-	if l.HostCache == "" || (!g.spec.NodeCompileCache && !g.spec.PersistentScratch) {
-		return State{}, nil
-	}
-	root := filepath.Join(l.HostCache, "kandor", g.spec.Name)
-	// dir creates one kandor-owned persistent directory, pruning entries
-	// older than keep when keep is positive.
-	dir := func(name string, keep time.Duration) string {
-		path := filepath.Join(root, name)
-		if l.DryRun {
+	var st State
+	if l.HostCache != "" && (g.spec.NodeCompileCache || g.spec.PersistentScratch) {
+		root := filepath.Join(l.HostCache, "kandor", g.spec.Name)
+		// dir creates one kandor-owned persistent directory, pruning entries
+		// older than keep when keep is positive.
+		dir := func(name string, keep time.Duration) string {
+			path := filepath.Join(root, name)
+			if l.DryRun {
+				return path
+			}
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				warn(fmt.Sprintf("cannot create %s: %v", path, err))
+				return ""
+			}
+			if keep > 0 {
+				prune(path, keep)
+			}
 			return path
 		}
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			warn(fmt.Sprintf("cannot create %s: %v", path, err))
-			return ""
+		if g.spec.NodeCompileCache {
+			if path := dir("node-compile-cache", 0); path != "" {
+				st.Binds = append(st.Binds, Bind{Src: path, Dest: path, Writable: true})
+				st.Env = append(st.Env, EnvVar{Name: "NODE_COMPILE_CACHE", Value: path})
+			}
 		}
-		if keep > 0 {
-			prune(path, keep)
-		}
-		return path
-	}
-	var st State
-	if g.spec.NodeCompileCache {
-		if path := dir("node-compile-cache", 0); path != "" {
-			st.Binds = append(st.Binds, Bind{Src: path, Dest: path, Writable: true})
-			st.Env = append(st.Env, EnvVar{Name: "NODE_COMPILE_CACHE", Value: path})
+		if g.spec.PersistentScratch {
+			if path := dir("tmp", scratchKeep); path != "" {
+				st.Binds = append(st.Binds, Bind{Src: path, Dest: path, Writable: true})
+				st.Env = append(st.Env, EnvVar{Name: "TMPDIR", Value: path})
+			}
 		}
 	}
-	if g.spec.PersistentScratch {
-		if path := dir("tmp", scratchKeep); path != "" {
-			st.Binds = append(st.Binds, Bind{Src: path, Dest: path, Writable: true})
-			st.Env = append(st.Env, EnvVar{Name: "TMPDIR", Value: path})
-		}
-	}
+	st.Binds = append(st.Binds, g.spec.materializeFor(l, warn)...)
 	return st, nil
 }
 
@@ -123,11 +122,12 @@ func (g generic) Command(bin string, args []string) ([]string, error) {
 	return append([]string{bin}, args...), nil
 }
 
-// For returns the runtime agent: OpenCode keeps its bespoke behavior,
-// everything else is generic over the merged section.
+// For returns the runtime agent: OpenCode keeps its bespoke behavior
+// (plus materialised paths from its resolved spec), everything else is
+// generic over the merged section.
 func For(name string, cfg config.AgentSection) Agent {
 	if name == OpenCode.Name() {
-		return OpenCode
+		return opencode{spec: Resolve(name, cfg)}
 	}
 	return generic{spec: Resolve(name, cfg)}
 }

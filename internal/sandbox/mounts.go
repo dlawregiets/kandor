@@ -115,7 +115,7 @@ func BuildMounts(p *Plan, in Input) (Result, error) {
 	}
 
 	// A child bind must land inside an earlier parent bind, whatever
-	// produced them (Prepare and Materialize each sort their own lists, but
+	// produced them (Prepare and materialisation each sort their own lists, but
 	// a user path can be a parent of a prepared one).
 	binds := slices.Clone(in.AgentBinds)
 	slices.SortStableFunc(binds, func(a, b agent.Bind) int {

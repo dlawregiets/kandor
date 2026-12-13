@@ -8,11 +8,13 @@ import (
 	"time"
 
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/paths"
 )
 
 func TestForOpenCode(t *testing.T) {
-	if For("opencode", config.AgentSection{}) != OpenCode {
-		t.Error("For(opencode) is not the OpenCode singleton")
+	ag := For("opencode", config.AgentSection{})
+	if ag.Name() != "opencode" || !ag.IsSubcommand("run") || ag.Executable() != "opencode" {
+		t.Errorf("For(opencode) = %s/%s, subcommand run missing", ag.Name(), ag.Executable())
 	}
 }
 
@@ -37,8 +39,14 @@ func TestGenericAgent(t *testing.T) {
 	if ag.ExcludeEnv("ANTHROPIC_API_KEY") {
 		t.Error("ExcludeEnv blocked an unrelated variable")
 	}
-	st, err := ag.Prepare(Layout{}, func(string) {})
-	if err != nil || len(st.Binds) != 0 {
+	// Prepare also materialises the built-in pi paths: in a dry run the
+	// shared sessions directory is bound (and planned, not created).
+	home := t.TempDir()
+	st, err := ag.Prepare(Layout{
+		DryRun: true, Cache: t.TempDir(), HostCache: t.TempDir(),
+		Host: paths.Host{Home: home},
+	}, func(string) {})
+	if err != nil || !hasBind(st.Binds, filepath.Join(home, ".pi", "agent", "sessions")) {
 		t.Errorf("Prepare = %+v, %v", st, err)
 	}
 	cmd, err := ag.Command("/x/pi", []string{"a"})
@@ -89,7 +97,7 @@ func TestIsSubcommandFor(t *testing.T) {
 }
 
 func TestGenericPrepareNodeCompileCache(t *testing.T) {
-	layout := Layout{HostCache: t.TempDir()}
+	layout := Layout{HostCache: t.TempDir(), Cache: t.TempDir(), Host: paths.Host{Home: t.TempDir()}}
 	ag := For("pi", config.AgentSection{})
 	state, err := ag.Prepare(layout, func(string) {})
 	if err != nil {
@@ -110,7 +118,7 @@ func TestGenericPrepareNodeCompileCache(t *testing.T) {
 }
 
 func TestGenericPrepareScratchDir(t *testing.T) {
-	layout := Layout{HostCache: t.TempDir()}
+	layout := Layout{HostCache: t.TempDir(), Cache: t.TempDir(), Host: paths.Host{Home: t.TempDir()}}
 	dir := filepath.Join(layout.HostCache, "kandor", "pi", "tmp")
 	// A leftover from an old run goes; a fresh one stays.
 	stale := filepath.Join(dir, "stale-entry")
@@ -172,7 +180,7 @@ func TestGenericPrepareScratchDir(t *testing.T) {
 	}
 
 	// A dry run plans the same directory without creating it.
-	dry := Layout{HostCache: t.TempDir(), DryRun: true}
+	dry := Layout{HostCache: t.TempDir(), Cache: t.TempDir(), DryRun: true, Host: paths.Host{Home: t.TempDir()}}
 	state, err = For("pi", config.AgentSection{}).Prepare(dry, func(string) {})
 	if err != nil {
 		t.Fatal(err)
@@ -183,6 +191,42 @@ func TestGenericPrepareScratchDir(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dry.HostCache, "kandor")); !os.IsNotExist(err) {
 		t.Errorf("dry run created %s", filepath.Join(dry.HostCache, "kandor"))
+	}
+}
+
+// TestGenericPrepareMaterializesPaths exercises the deepened interface:
+// one Prepare call returns the agent's own binds plus the binds its
+// declared host-state paths materialise into.
+func TestGenericPrepareMaterializesPaths(t *testing.T) {
+	home := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, "ro"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.AgentSection{Paths: config.AgentPaths{
+		Share:   []string{"~/share"},
+		RO:      []string{"~/ro"},
+		Private: []string{"~/priv"},
+	}}
+	layout := Layout{
+		Cache: t.TempDir(), HostCache: t.TempDir(),
+		Host: paths.Host{Home: home},
+	}
+	st, err := For("custom", cfg).Prepare(layout, func(string) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ro := filepath.Join(home, "ro")
+	if !hasBind(st.Binds, filepath.Join(home, "share")) ||
+		!slices.ContainsFunc(st.Binds, func(b Bind) bool {
+			return b.Src == ro && b.Dest == ro && !b.Writable
+		}) {
+		t.Errorf("share/ro binds missing: %+v", st.Binds)
+	}
+	priv := filepath.Join(home, "priv")
+	if !slices.ContainsFunc(st.Binds, func(b Bind) bool {
+		return b.Dest == priv && b.Src != priv && b.Writable
+	}) {
+		t.Errorf("private bind missing: %+v", st.Binds)
 	}
 }
 

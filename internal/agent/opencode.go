@@ -10,10 +10,13 @@ import (
 	"strings"
 )
 
-// OpenCode is https://opencode.ai.
+// OpenCode is https://opencode.ai.  Its resolved spec is empty; For
+// returns an opencode carrying the merged section's spec.
 var OpenCode Agent = opencode{}
 
-type opencode struct{}
+type opencode struct {
+	spec Spec
+}
 
 func (opencode) Name() string       { return "opencode" }
 func (opencode) Executable() string { return "opencode" }
@@ -149,7 +152,7 @@ func (opencode) Command(bin string, args []string) ([]string, error) {
 //
 // In a dry run, Prepare only plans: it creates nothing, copies nothing and
 // writes no service files, but returns the same binds and masks.
-func (opencode) Prepare(l Layout, warn func(string)) (State, error) {
+func (o opencode) Prepare(l Layout, warn func(string)) (State, error) {
 	dirs := []string{l.Config, l.Data, l.State, l.Cache}
 	for i, d := range dirs {
 		dirs[i] = filepath.Join(d, "opencode")
@@ -244,6 +247,9 @@ func (opencode) Prepare(l Layout, warn func(string)) (State, error) {
 	if hostBin := filepath.Join(l.HostCache, "opencode", "bin"); !l.Isolated && !direct[3] && isDir(hostBin) {
 		st.Binds = append(st.Binds, Bind{Src: hostBin, Dest: filepath.Join(cacheDir, "bin"), FollowSymlinks: true})
 	}
+	// Host-state paths declared by [agents.opencode] become extra binds,
+	// after this adapter's own binds.
+	st.Binds = append(st.Binds, o.spec.materializeFor(l, warn)...)
 	return st, nil
 }
 
