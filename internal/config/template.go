@@ -33,7 +33,7 @@ const template = `# kandor configuration file
 # [sandbox]
 # network      = true    # false: no network at all
 # allow_userns = false   # true: allow nested user namespaces (browsers); weakens the sandbox
-# new_session  = "auto"  # true or false: detach from the terminal (TIOCSTI protection; may stop resizing)
+# new_session  = "auto"  # true or false: detach from the instance's private terminal (auto is off; may stop resizing)
 
 # [credentials]  # all off unless you turn them on
 # ssh             = false  # mount ~/.ssh read-only

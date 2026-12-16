@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/dlawregiets/kandor/internal/agent"
+	"github.com/dlawregiets/kandor/internal/attach"
 	"github.com/dlawregiets/kandor/internal/cli"
 	"github.com/dlawregiets/kandor/internal/config"
 	"github.com/dlawregiets/kandor/internal/effects"
@@ -22,6 +23,7 @@ import (
 	"github.com/dlawregiets/kandor/internal/profile"
 	runner "github.com/dlawregiets/kandor/internal/run"
 	"github.com/dlawregiets/kandor/internal/sandbox"
+	"github.com/dlawregiets/kandor/internal/serve"
 )
 
 // version is the wrapper version, stamped at build time with
@@ -31,6 +33,9 @@ var version = "dev"
 
 // Main runs kandor and returns its exit status.
 func Main(args []string) int {
+	if len(args) == 1 && args[0] == serve.Arg {
+		return serve.Main()
+	}
 	setProcessTitle()
 	return run(args, os.Stdin, os.Stdout, os.Stderr)
 }
@@ -73,6 +78,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if pre.Version {
 		fmt.Fprintf(stdout, "kandor %s\n", version)
 		return 0
+	}
+	if pre.Command != "" {
+		return runCommand(pre, stdin, stdout, stderr)
 	}
 
 	loc := config.Locate(os.Getenv)
@@ -296,7 +304,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return o.fail(err)
 	}
-	defer cleanup()
+	cleanupNeeded := true
+	execData := ""
+	defer func() {
+		if cleanupNeeded {
+			cleanup()
+			if execData != "" {
+				os.RemoveAll(execData)
+			}
+		}
+	}()
+	var cleanupPaths []string
+	sharedPID := ""
+	if !s.Isolated && !req.DryRun {
+		shared := filepath.Dir(layout.Config)
+		cleanupPaths = append(cleanupPaths, shared)
+		sharedPID = filepath.Join(shared, "pid")
+	}
 	if req.Exec {
 		// No agent state: XDG data gets a private temporary directory
 		// instead of the host's.
@@ -304,11 +328,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			// Plan a path without creating it; a dry run writes nothing.
 			layout.Data = paths.ResolveMaybe(filepath.Join(tmpdir, "kandor-exec-data"), cwd)
 		} else {
-			execData, err := os.MkdirTemp("", "kandor-exec-data")
+			execData, err = os.MkdirTemp("", "kandor-exec-data")
 			if err != nil {
 				return o.fail(err)
 			}
-			defer os.RemoveAll(execData)
+			cleanupPaths = append(cleanupPaths, execData)
 			layout.Data = execData
 		}
 	}
@@ -322,11 +346,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 
-	newSession, explicit := sandbox.NewSessionDefault(s.NewSession, sandbox.TIOCSTIPath)
-	if newSession && !explicit {
-		o.warn("TIOCSTI is enabled on this kernel; using --new-session for safety")
-		o.warn("terminal resizing may not work; pass --no-new-session to disable it")
-	}
+	newSession, _ := sandbox.NewSessionDefault(s.NewSession)
 
 	p := sandbox.NewPlan(features)
 	mounts, err := sandbox.BuildMounts(p, sandbox.Input{
@@ -348,6 +368,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := confirmReadOnlyProject(p, s.ProjectDir, req.Overrides.Mounts, stdin, stderr, req.DryRun); err != nil {
 		return o.fail(err)
 	}
+	instDir := instanceDir()
+	// The registry and sockets live on the host only; hide them from the
+	// sandbox even if the project or a mount covers the runtime directory.
+	p.PrivateDir(instDir, "")
 
 	disableWorks := false
 	if !s.AllowUserns {
@@ -421,8 +445,46 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	code := guard.Child(argv, env)
-	sandbox.Audit(mounts.Git, s.ProjectDir, o.warn)
+	label := agentName
+	if req.Exec {
+		label = "exec"
+	} else if req.Shell {
+		label = "shell"
+	}
+	rows, cols, tty := initialTerminalSize(stdin, stdout)
+	create := serve.Request{
+		Argv:        argv,
+		Env:         env,
+		Project:     s.ProjectDir,
+		Agent:       label,
+		InstanceDir: instDir,
+		Cleanup:     cleanupPaths,
+		Git:         mounts.Git,
+		Rows:        rows,
+		Cols:        cols,
+		Tty:         tty,
+		SharedPID:   sharedPID,
+		LogPath:     filepath.Join(host.State, "kandor", "instances.log"),
+	}
+	resp, err := serve.Start(create)
+	if err != nil {
+		return o.fail(err)
+	}
+	cleanupNeeded = false
+	if sig, ok := guard.Pending(); ok {
+		guard.Stop()
+		_ = attach.Kill(resp.Socket)
+		return 128 + int(sig)
+	}
+	guard.Stop()
+	if req.Detach {
+		fmt.Fprintln(stdout, resp.ID)
+		return 0
+	}
+	code, err := attach.Run(resp.Socket, stdin, stdout, stderr)
+	if err != nil {
+		return o.fail(err)
+	}
 	return code
 }
 

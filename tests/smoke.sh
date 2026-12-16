@@ -23,6 +23,8 @@ trap 'rm -rf -- "$tmp"' EXIT
 cd -- "$tmp" || exit 1
 
 export KANDOR_HOME=$tmp/profiles
+export XDG_STATE_HOME=$tmp/state
+mkdir -p "$tmp/state/opencode"
 export KANDOR_CONFIG=$tmp/config
 
 pass=0
@@ -247,18 +249,16 @@ out=$(OPENROUTER_API_KEY=smoke-or-key KANDOR_HOST_ONLY=x $kandor -C "$tmp/projec
   'echo "key=$OPENROUTER_API_KEY host=${KANDOR_HOST_ONLY:-unset}"' 2>/dev/null)
 check "provider keys reach the sandbox" "[[ \"\$out\" == 'key=smoke-or-key host=unset' ]]"
 
-OPENROUTER_API_KEY=smoke-or-key $kandor -C "$tmp/project" --shell -- -c 'exec sleep 4128' >/dev/null 2>&1 &
-envpid=$!
+bid=$($kandor -C "$tmp/project" --detach --shell -- -c 'exec sleep 4128' 2>/dev/null)
 bwrap_pid=
 for _ in $(seq 50); do
-  bwrap_pid=$(pgrep -P "$envpid" -x bwrap) && break
+  bwrap_pid=$(pgrep -f 'bwrap.*sleep 4128' | head -1) && break
   sleep 0.1
 done
 cmdline=$(tr '\0' ' ' <"/proc/$bwrap_pid/cmdline" 2>/dev/null)
 check "bwrap is running for the command-line check" "[[ -n \"\$bwrap_pid\" ]] && grep -q -- '--unshare-pid' <<<\"\$cmdline\""
 check "keys are not on bwrap's command line" "! grep -q smoke-or-key <<<\"\$cmdline\""
-kill -TERM "$envpid" 2>/dev/null
-wait "$envpid" 2>/dev/null
+$kandor kill "$bid" >/dev/null 2>&1
 
 out=$($kandor -C "$tmp/my proj" --shell -- -c 'pwd' 2>/dev/null)
 check "project directories with spaces work" "[[ \$out == '$tmp/my proj' ]]"
@@ -271,21 +271,33 @@ check "inherited file descriptors do not reach the sandbox" "[[ \$out == sandbox
 $kandor -C "$tmp/project" --shell -- -c 'kill -TERM $$' >/dev/null 2>&1
 check "a sandbox killed by a signal gives 128+n" "[[ $? -eq 143 ]]"
 
-# SIGTERM while the sandbox runs: the sandbox stops, the shared temporary
-# profile is removed and the git audit still runs.
+# A detached instance runs until it is killed; killing it stops the sandbox,
+# removes the shared temporary profile and still runs the git audit.
 mkdir -p "$tmp/sigrepo" && git -C "$tmp/sigrepo" init -q
-$kandor -C "$tmp/sigrepo" --shell -- -c 'echo ../x > .git/commondir; exec sleep 4127' >/dev/null 2>&1 &
-kpid=$!; sleep 1
-started=$(shared_pid_files | xargs -r grep -lsx "$kpid")
-kill -TERM "$kpid"; wait "$kpid"; status=$?
-check "SIGTERM during a run exits 143" "[[ $status -eq 143 ]]"
-check "SIGTERM removes the shared temporary profile" \
-  "[[ -n '$started' ]] && ! pid_file_has '$kpid'"
-check "SIGTERM still runs the git audit" \
+before=$(shared_pid_files | sort)
+bid=$($kandor -C "$tmp/sigrepo" --detach --shell -- -c 'echo ../x > .git/commondir; exec sleep 4127' 2>/dev/null)
+sleep 1
+started=$(comm -13 <(printf '%s\n' "$before" | sed '/^$/d') <(shared_pid_files | sort))
+$kandor kill "$bid" >/dev/null 2>&1; status=$?
+check "kandor kill succeeds" "[[ $status -eq 0 ]]"
+gone=0
+[[ -n $started ]] && gone=1
+for f in $started; do [[ -e $f ]] && gone=0; done
+check "kandor kill removes the shared temporary profile" "[[ $gone -eq 1 ]]"
+check "kandor kill still runs the git audit" \
   "[[ ! -e $tmp/sigrepo/.git/commondir ]] && compgen -G '$tmp/sigrepo/.git/commondir.kandor-quarantine.*' >/dev/null"
-# The kernel tears the sandbox down asynchronously once bwrap has exited.
 for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -xf 'sleep 4127' >/dev/null || break; sleep 0.2; done
-check "SIGTERM stops the sandbox" "! pgrep -xf 'sleep 4127' >/dev/null"
+check "kandor kill stops the sandbox" "! pgrep -xf 'sleep 4127' >/dev/null"
+
+# Signals to the attach client detach it; the instance keeps running.
+bid=$($kandor -C "$tmp/project" --detach --shell -- -c 'exec sleep 4126' 2>/dev/null)
+$kandor attach "$bid" >/dev/null 2>&1 &
+apid=$!
+sleep 1
+kill -TERM "$apid"; wait "$apid"; status=$?
+check "SIGTERM detaches the client and leaves the instance running" \
+  "[[ $status -eq 0 ]] && $kandor list 2>/dev/null | grep -q $bid"
+$kandor kill "$bid" >/dev/null 2>&1
 
 # A signal during startup (here: while a slow git is probed) must still
 # remove the shared temporary profile.

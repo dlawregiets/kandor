@@ -1,9 +1,6 @@
 package sandbox
 
 import (
-	"os"
-	"strings"
-
 	"github.com/dlawregiets/kandor/internal/config"
 )
 
@@ -40,19 +37,17 @@ func AddNamespaces(p *Plan, s config.Settings, f Features, disableUsernsWorks, n
 	p.Arg("--chdir", project)
 }
 
-// TIOCSTIPath is where the kernel says whether TIOCSTI is allowed.
-const TIOCSTIPath = "/proc/sys/dev/tty/legacy_tiocsti"
-
-// NewSessionDefault resolves sandbox.new_session.  TIOCSTI lets a process
-// inject keystrokes into the controlling terminal, so "auto" detaches from it
-// unless the kernel has TIOCSTI disabled.  explicit is false for "auto".
-func NewSessionDefault(mode config.NewSessionMode, tiocstiPath string) (on, explicit bool) {
+// NewSessionDefault resolves sandbox.new_session.  A kandor instance always
+// runs on a private pseudo-terminal owned by its supervisor, so the caller's
+// terminal is never the sandbox's terminal and TIOCSTI cannot reach it.
+// "auto" therefore no longer needs a new session; explicit true and false
+// still decide whether bwrap detaches the sandbox from its private terminal.
+func NewSessionDefault(mode config.NewSessionMode) (on, explicit bool) {
 	switch mode {
 	case config.SessionOn:
 		return true, true
 	case config.SessionOff:
 		return false, true
 	}
-	data, err := os.ReadFile(tiocstiPath)
-	return err != nil || strings.TrimSpace(string(data)) != "0", false
+	return false, false
 }

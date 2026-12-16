@@ -1,0 +1,93 @@
+package instance
+
+import (
+	"bytes"
+	"testing"
+	"time"
+)
+
+func TestRegistryRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Now().Truncate(time.Second)
+	old := Info{ID: "aaa111", PID: 1, Socket: SocketPath(dir, "aaa111"), Project: "/p/a", Agent: "opencode", Started: now}
+	newer := Info{ID: "bbb222", PID: 1, Socket: SocketPath(dir, "bbb222"), Project: "/p/b", Agent: "shell", Started: now.Add(time.Second)}
+	for _, in := range []Info{old, newer} {
+		if err := Save(dir, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].ID != newer.ID || list[1].ID != old.ID {
+		t.Fatalf("List = %+v, want newest first", list)
+	}
+	got, err := Load(dir, "aaa")
+	if err != nil || got.ID != old.ID {
+		t.Fatalf("Load(prefix) = %+v, %v", got, err)
+	}
+	if err := Remove(dir, old.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir, old.ID); err == nil {
+		t.Error("removed instance was still found")
+	}
+}
+
+func TestRegistryDropsStaleEntry(t *testing.T) {
+	dir := t.TempDir()
+	stale := Info{ID: "dead01", PID: 1 << 29, Socket: SocketPath(dir, "dead01"), Started: time.Now()}
+	if err := Save(dir, stale); err != nil {
+		t.Fatal(err)
+	}
+	list, err := List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 0 {
+		t.Fatalf("List = %+v, want stale entry dropped", list)
+	}
+}
+
+func TestLoadPrefix(t *testing.T) {
+	dir := t.TempDir()
+	for _, id := range []string{"abc001", "abc002"} {
+		if err := Save(dir, Info{ID: id, PID: 1, Socket: SocketPath(dir, id), Started: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Load(dir, "abc0"); err == nil {
+		t.Error("ambiguous prefix was accepted")
+	}
+	if got, err := Load(dir, "abc001"); err != nil || got.ID != "abc001" {
+		t.Errorf("exact id = %+v, %v", got, err)
+	}
+}
+
+func TestFrameRoundTrip(t *testing.T) {
+	var buf bytes.Buffer
+	if err := WriteFrame(&buf, FrameOutput, []byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	typ, payload, err := ReadFrame(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if typ != FrameOutput || string(payload) != "hello" {
+		t.Errorf("ReadFrame = %q, %q", typ, payload)
+	}
+	rows, cols, ok := DecodeResize(EncodeResize(24, 80))
+	if !ok || rows != 24 || cols != 80 {
+		t.Errorf("resize = %d, %d, %v", rows, cols, ok)
+	}
+}
+
+func TestReadFrameRejectsOversize(t *testing.T) {
+	var buf bytes.Buffer
+	buf.WriteByte(FrameOutput)
+	buf.Write([]byte{0x7f, 0xff, 0xff, 0xff})
+	if _, _, err := ReadFrame(&buf); err == nil {
+		t.Error("oversize frame was accepted")
+	}
+}

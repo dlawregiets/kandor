@@ -1,0 +1,293 @@
+// Package attach connects the current terminal to a running instance.
+package attach
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/signal"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/dlawregiets/kandor/internal/instance"
+	"github.com/dlawregiets/kandor/internal/pty"
+)
+
+// detachKey is the tmux-style prefix: Ctrl-b d detaches.
+const detachKey = 0x02
+
+// Run attaches to the instance listening on socket and copies the terminal
+// both ways until the instance exits or the user detaches. It returns the
+// instance's exit code, or 0 after a detach.
+func Run(socket string, in io.Reader, out, errw io.Writer) (int, error) {
+	interactive := false
+	var inFd uintptr
+	rows, cols := uint16(0), uint16(0)
+	if f, ok := in.(*os.File); ok && pty.IsTerminal(f.Fd()) {
+		interactive = true
+		inFd = f.Fd()
+		if r, c, ok := pty.GetWinsize(inFd); ok {
+			rows, cols = r, c
+		}
+	}
+
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		return 1, fmt.Errorf("instance is not reachable: %w", err)
+	}
+	if !sameUser(conn) {
+		conn.Close()
+		return 1, errors.New("instance socket belongs to another user")
+	}
+	defer conn.Close()
+
+	ctl, err := json.Marshal(instance.Control{Cmd: "attach", Rows: rows, Cols: cols})
+	if err != nil {
+		return 1, err
+	}
+	if _, err := conn.Write(append(ctl, '\n')); err != nil {
+		return 1, err
+	}
+	br := bufio.NewReader(conn)
+	line, err := br.ReadBytes('\n')
+	if err != nil {
+		return 1, errors.New("instance closed the connection during attach")
+	}
+	var reply instance.Reply
+	if err := json.Unmarshal(line, &reply); err != nil {
+		return 1, errors.New("invalid attach reply")
+	}
+	if !reply.OK {
+		msg := reply.Error
+		if msg == "" {
+			msg = "attach refused"
+		}
+		return 1, errors.New(msg)
+	}
+
+	var writeMu sync.Mutex
+	send := func(typ byte, payload []byte) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return instance.WriteFrame(conn, typ, payload)
+	}
+
+	restore := func() {}
+	if interactive {
+		old, err := pty.Raw(inFd)
+		if err != nil {
+			return 1, fmt.Errorf("cannot switch the terminal to raw mode: %w", err)
+		}
+		restored := false
+		restore = func() {
+			if !restored {
+				restored = true
+				_ = pty.SetTermios(inFd, old)
+			}
+		}
+		defer restore()
+	}
+
+	stop := make(chan struct{})
+	defer close(stop)
+	detach := make(chan string, 1)
+	requestDetach := func(msg string) {
+		select {
+		case detach <- msg:
+		default:
+		}
+		_ = conn.Close()
+	}
+
+	// Terminal input and the tmux-style detach prefix.
+	go func() {
+		buf := make([]byte, 32*1024)
+		prefix := false
+		for {
+			n, rerr := in.Read(buf)
+			if n > 0 {
+				if interactive {
+					var pending []byte
+					flush := func() bool {
+						if len(pending) == 0 {
+							return true
+						}
+						if send(instance.FrameInput, pending) != nil {
+							return false
+						}
+						pending = pending[:0]
+						return true
+					}
+					detached := false
+					for _, b := range buf[:n] {
+						switch {
+						case b == detachKey && !prefix:
+							if !flush() {
+								return
+							}
+							prefix = true
+						case prefix && (b == 'd' || b == 'D'):
+							if !flush() {
+								return
+							}
+							detached = true
+							requestDetach("detached")
+						case prefix && b == detachKey:
+							pending = append(pending, b)
+							prefix = false
+						case prefix:
+							prefix = false
+						default:
+							pending = append(pending, b)
+						}
+						if detached {
+							break
+						}
+					}
+					if detached {
+						return
+					}
+					if !flush() {
+						return
+					}
+				} else if send(instance.FrameInput, buf[:n]) != nil {
+					return
+				}
+			}
+			if rerr != nil {
+				return
+			}
+		}
+	}()
+
+	// Window size changes.
+	if interactive {
+		winch := make(chan os.Signal, 1)
+		signal.Notify(winch, syscall.SIGWINCH)
+		defer signal.Stop(winch)
+		go func() {
+			for {
+				select {
+				case <-stop:
+					return
+				case <-winch:
+					if r, c, ok := pty.GetWinsize(inFd); ok {
+						_ = send(instance.FrameResize, instance.EncodeResize(r, c))
+					}
+				}
+			}
+		}()
+	}
+
+	// Signals that end the client detach it; the instance keeps running.
+	sigs := make(chan os.Signal, 1)
+	captured := []os.Signal{syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT}
+	signal.Notify(sigs, captured...)
+	defer signal.Stop(sigs)
+	go func() {
+		select {
+		case <-stop:
+		case <-sigs:
+			requestDetach("detached")
+		}
+	}()
+
+	for {
+		typ, payload, err := instance.ReadFrame(br)
+		if err != nil {
+			select {
+			case msg := <-detach:
+				restore()
+				fmt.Fprintf(errw, "kandor: %s (instance still running)\n", msg)
+				return 0, nil
+			default:
+			}
+			return 1, errors.New("instance connection closed unexpectedly")
+		}
+		switch typ {
+		case instance.FrameOutput:
+			if err := writeAll(out, payload); err != nil {
+				return 1, err
+			}
+		case instance.FrameExit:
+			var ex instance.Exit
+			if err := json.Unmarshal(payload, &ex); err != nil {
+				return 1, errors.New("invalid exit frame")
+			}
+			restore()
+			for _, w := range ex.Warnings {
+				fmt.Fprintf(errw, "kandor: warning: %s\n", w)
+			}
+			return ex.Code, nil
+		}
+	}
+}
+
+func writeAll(w io.Writer, p []byte) error {
+	for len(p) > 0 {
+		n, err := w.Write(p)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
+		}
+		p = p[n:]
+	}
+	return nil
+}
+
+// Kill asks the instance listening on socket to stop its sandbox and waits
+// until the supervisor has finished cleaning up.
+func Kill(socket string) error {
+	conn, err := net.Dial("unix", socket)
+	if err != nil {
+		return fmt.Errorf("instance is not reachable: %w", err)
+	}
+	if !sameUser(conn) {
+		conn.Close()
+		return errors.New("instance socket belongs to another user")
+	}
+	defer conn.Close()
+	ctl, _ := json.Marshal(instance.Control{Cmd: "kill"})
+	if _, err := conn.Write(append(ctl, '\n')); err != nil {
+		return err
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
+	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	if err != nil {
+		return fmt.Errorf("instance did not confirm the stop: %w", err)
+	}
+	var reply instance.Reply
+	if json.Unmarshal(line, &reply) != nil {
+		return errors.New("invalid kill reply")
+	}
+	if !reply.OK {
+		return errors.New(reply.Error)
+	}
+	return nil
+}
+
+func sameUser(conn net.Conn) bool {
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var cred *syscall.Ucred
+	var gerr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, gerr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	}); err != nil {
+		return false
+	}
+	return gerr == nil && cred != nil && int(cred.Uid) == os.Getuid()
+}

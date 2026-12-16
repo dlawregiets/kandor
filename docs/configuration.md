@@ -24,7 +24,8 @@ Run `kandor --help` for the full list. Common options:
 | `--no-gitconfig` | Do not mount git config |
 | `--no-protect-git` | Leave the repository's hooks and config writable |
 | `--allow-userns` | Allow nested user namespaces |
-| `--new-session` / `--no-new-session` | TIOCSTI protection vs. terminal resizing |
+| `--new-session` / `--no-new-session` | Detach from the instance's private pseudo-terminal vs. keep it as the controlling terminal (resizing) |
+| `--detach`, `-d` | Start the instance and exit without attaching; prints the instance id |
 | `--shell` | Run a shell inside the sandbox |
 | `--dry-run` | Print the planned bwrap command; creates nothing (redacts secrets) |
 
@@ -90,7 +91,7 @@ GOPROXY = "https://proxy.golang.org,direct"
 [sandbox]
 network      = true              # false = no network
 allow_userns = false
-new_session  = "auto"            # "auto", true or false
+new_session  = "auto"            # "auto", true or false; auto is off now that each instance owns a private terminal
 
 [credentials]                    # all off unless you turn them on
 ssh             = false

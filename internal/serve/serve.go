@@ -1,0 +1,560 @@
+package serve
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/dlawregiets/kandor/internal/instance"
+	"github.com/dlawregiets/kandor/internal/pty"
+	"github.com/dlawregiets/kandor/internal/sandbox"
+)
+
+const (
+	scrollbackLimit = 1 << 20
+	graceAfterExit  = 2 * time.Second
+	killTimeout     = 5 * time.Second
+	flushTimeout    = 2 * time.Second
+)
+
+type outFrame struct {
+	typ     byte
+	payload []byte
+}
+
+type client struct {
+	conn    net.Conn
+	pending []outFrame
+	out     chan outFrame
+	// exit is the final frame written after the queued output has drained.
+	exit []byte
+}
+
+type supervisor struct {
+	req        Request
+	id         string
+	sock       string
+	ln         *net.UnixListener
+	master     *os.File
+	child      *exec.Cmd
+	childDone  chan error
+	outputDone chan struct{}
+	shutdown   chan struct{}
+	finished   bool // set under mu; the lock also guards finish's done below
+	finishedCh chan struct{}
+	attachedCh chan struct{}
+	attached   sync.Once
+	sigs       chan os.Signal
+
+	mu         sync.Mutex
+	clients    map[*client]struct{}
+	scrollback []byte
+	exit       *instance.Exit
+
+	writers  sync.WaitGroup
+	handlers sync.WaitGroup
+	acceptCh chan struct{}
+}
+
+func readControlLine(br *bufio.Reader) ([]byte, error) {
+	line := make([]byte, 0, 64)
+	for len(line) <= 4096 {
+		b, err := br.ReadByte()
+		if err != nil {
+			return nil, err
+		}
+		if b == '\n' {
+			return line, nil
+		}
+		line = append(line, b)
+	}
+	return nil, errors.New("control line too long")
+}
+
+func replyLine(w io.Writer, r instance.Reply) error {
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(data, '\n'))
+	return err
+}
+
+func writeStartReply(r Response) {
+	data, _ := json.Marshal(r)
+	_, _ = os.Stdout.Write(append(data, '\n'))
+	_ = os.Stdout.Close()
+}
+
+// Main is the supervisor entry point, run as "kandor __serve".
+func Main() int {
+	var req Request
+	if err := json.NewDecoder(os.Stdin).Decode(&req); err != nil {
+		writeStartReply(Response{Error: "invalid start request"})
+		return 1
+	}
+	_ = os.Stdin.Close()
+	srv, err := launch(req)
+	if err != nil {
+		writeStartReply(Response{Error: err.Error()})
+		return 1
+	}
+	writeStartReply(Response{OK: true, ID: srv.id, Socket: srv.sock})
+	return srv.run()
+}
+
+func launch(req Request) (_ *supervisor, err error) {
+	if len(req.Argv) == 0 || req.InstanceDir == "" {
+		return nil, errors.New("incomplete start request")
+	}
+	var cleanup []func()
+	defer func() {
+		if err != nil {
+			for _, c := range slices.Backward(cleanup) {
+				c()
+			}
+		}
+	}()
+	if err := instance.EnsureDir(req.InstanceDir, os.Getuid()); err != nil {
+		return nil, err
+	}
+	id, err := instance.NewID(req.InstanceDir)
+	if err != nil {
+		return nil, err
+	}
+	sock := instance.SocketPath(req.InstanceDir, id)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
+	if err != nil {
+		return nil, fmt.Errorf("cannot listen on the instance socket: %w", err)
+	}
+	ln.SetUnlinkOnClose(true)
+	cleanup = append(cleanup, func() { ln.Close() })
+	master, slave, err := pty.Open()
+	if err != nil {
+		return nil, fmt.Errorf("cannot allocate a pseudo-terminal: %w", err)
+	}
+	cleanup = append(cleanup, func() { master.Close() })
+
+	if req.Tty {
+		if err := pty.SetWinsize(master.Fd(), req.Rows, req.Cols); err != nil {
+			slave.Close()
+			return nil, err
+		}
+	} else {
+		if _, err := pty.Raw(slave.Fd()); err != nil {
+			slave.Close()
+			return nil, err
+		}
+		_ = pty.SetWinsize(master.Fd(), req.Rows, req.Cols)
+	}
+	if err := os.Chmod(sock, 0o600); err != nil {
+		slave.Close()
+		return nil, err
+	}
+
+	s := &supervisor{
+		req:        req,
+		id:         id,
+		sock:       sock,
+		ln:         ln,
+		master:     master,
+		shutdown:   make(chan struct{}, 1),
+		finishedCh: make(chan struct{}),
+		attachedCh: make(chan struct{}),
+		acceptCh:   make(chan struct{}),
+		clients:    map[*client]struct{}{},
+		sigs:       make(chan os.Signal, 1),
+	}
+
+	info := instance.Info{
+		ID:      id,
+		PID:     os.Getpid(),
+		Socket:  sock,
+		Project: req.Project,
+		Agent:   req.Agent,
+		Started: time.Now(),
+	}
+	if err := instance.Save(req.InstanceDir, info); err != nil {
+		slave.Close()
+		return nil, err
+	}
+	cleanup = append(cleanup, func() {
+		instance.Remove(req.InstanceDir, id)
+		os.Remove(sock)
+	})
+
+	if req.SharedPID != "" {
+		_ = os.WriteFile(req.SharedPID, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
+	}
+
+	child := exec.Command(req.Argv[0], req.Argv[1:]...)
+	child.Env = req.Env
+	child.Stdin, child.Stdout, child.Stderr = slave, slave, slave
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	if err := child.Start(); err != nil {
+		slave.Close()
+		return nil, fmt.Errorf("cannot start the sandbox: %w", err)
+	}
+	slave.Close()
+	s.child = child
+	s.childDone = make(chan error, 1)
+	go func() { s.childDone <- child.Wait() }()
+	s.outputDone = make(chan struct{})
+	go s.pump()
+	signal.Notify(s.sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+	go s.accept()
+	return s, nil
+}
+
+func (s *supervisor) accept() {
+	defer close(s.acceptCh)
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			return
+		}
+		s.handlers.Go(func() {
+			s.handle(conn)
+		})
+	}
+}
+
+func sameUser(conn net.Conn) bool {
+	uc, ok := conn.(*net.UnixConn)
+	if !ok {
+		return false
+	}
+	raw, err := uc.SyscallConn()
+	if err != nil {
+		return false
+	}
+	var cred *syscall.Ucred
+	var gerr error
+	if err := raw.Control(func(fd uintptr) {
+		cred, gerr = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	}); err != nil {
+		return false
+	}
+	return gerr == nil && cred != nil && int(cred.Uid) == os.Getuid()
+}
+
+func (s *supervisor) handle(conn net.Conn) {
+	if !sameUser(conn) {
+		conn.Close()
+		return
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	br := bufio.NewReader(conn)
+	line, err := readControlLine(br)
+	if err != nil {
+		conn.Close()
+		return
+	}
+	var ctl instance.Control
+	if err := json.Unmarshal(line, &ctl); err != nil {
+		_ = replyLine(conn, instance.Reply{Error: "invalid request"})
+		conn.Close()
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	switch ctl.Cmd {
+	case "kill":
+		s.requestShutdown()
+		<-s.finishedCh
+		_ = replyLine(conn, instance.Reply{OK: true})
+		conn.Close()
+	case "attach":
+		s.attach(conn, br, ctl)
+	default:
+		_ = replyLine(conn, instance.Reply{Error: "unknown command"})
+		conn.Close()
+	}
+}
+
+func (s *supervisor) markAttachedLocked() {
+	s.attached.Do(func() { close(s.attachedCh) })
+}
+
+func replayFrames(data []byte) []outFrame {
+	const chunk = 16 << 10
+	var frames []outFrame
+	for len(data) > 0 {
+		n := min(len(data), chunk)
+		frames = append(frames, outFrame{instance.FrameOutput, append([]byte(nil), data[:n]...)})
+		data = data[n:]
+	}
+	return frames
+}
+
+func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Control) {
+	s.mu.Lock()
+	if s.finished {
+		exit := *s.exit
+		snapshot := append([]byte(nil), s.scrollback...)
+		s.markAttachedLocked()
+		s.mu.Unlock()
+		if replyLine(conn, instance.Reply{OK: true}) != nil {
+			conn.Close()
+			return
+		}
+		for _, f := range replayFrames(snapshot) {
+			if instance.WriteFrame(conn, f.typ, f.payload) != nil {
+				conn.Close()
+				return
+			}
+		}
+		payload, _ := json.Marshal(exit)
+		_ = instance.WriteFrame(conn, instance.FrameExit, payload)
+		conn.Close()
+		return
+	}
+	c := &client{
+		conn:    conn,
+		pending: replayFrames(s.scrollback),
+		out:     make(chan outFrame, 64),
+	}
+	if replyLine(conn, instance.Reply{OK: true}) != nil {
+		s.mu.Unlock()
+		conn.Close()
+		return
+	}
+	s.clients[c] = struct{}{}
+	s.markAttachedLocked()
+	s.writers.Add(1)
+	if ctl.Rows > 0 && ctl.Cols > 0 {
+		_ = pty.SetWinsize(s.master.Fd(), ctl.Rows, ctl.Cols)
+	}
+	s.mu.Unlock()
+
+	go s.writeLoop(c)
+	for {
+		typ, payload, err := instance.ReadFrame(br)
+		if err != nil {
+			s.removeClient(c)
+			return
+		}
+		switch typ {
+		case instance.FrameInput:
+			if len(payload) > 0 {
+				writeAll(s.master, payload)
+			}
+		case instance.FrameResize:
+			if rows, cols, ok := instance.DecodeResize(payload); ok {
+				_ = pty.SetWinsize(s.master.Fd(), rows, cols)
+			}
+		}
+	}
+}
+
+func writeAll(f *os.File, p []byte) {
+	for len(p) > 0 {
+		n, err := f.Write(p)
+		if err != nil || n == 0 {
+			return
+		}
+		p = p[n:]
+	}
+}
+
+func (s *supervisor) writeLoop(c *client) {
+	defer s.writers.Done()
+	for _, f := range c.pending {
+		if instance.WriteFrame(c.conn, f.typ, f.payload) != nil {
+			s.removeClient(c)
+			return
+		}
+	}
+	for f := range c.out {
+		if instance.WriteFrame(c.conn, f.typ, f.payload) != nil {
+			s.removeClient(c)
+			return
+		}
+	}
+	if c.exit != nil {
+		_ = instance.WriteFrame(c.conn, instance.FrameExit, c.exit)
+	}
+	c.conn.Close()
+}
+
+func (s *supervisor) removeClient(c *client) {
+	s.mu.Lock()
+	if _, ok := s.clients[c]; ok {
+		delete(s.clients, c)
+		close(c.out)
+		c.conn.Close()
+	}
+	s.mu.Unlock()
+}
+
+func (s *supervisor) pump() {
+	defer close(s.outputDone)
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := s.master.Read(buf)
+		if n > 0 {
+			s.mu.Lock()
+			s.broadcastLocked(instance.FrameOutput, buf[:n])
+			s.mu.Unlock()
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (s *supervisor) broadcastLocked(typ byte, payload []byte) {
+	if typ == instance.FrameOutput {
+		s.scrollback = append(s.scrollback, payload...)
+		if len(s.scrollback) > scrollbackLimit {
+			s.scrollback = append([]byte(nil), s.scrollback[len(s.scrollback)-scrollbackLimit:]...)
+		}
+	}
+	f := outFrame{typ, append([]byte(nil), payload...)}
+	for c := range s.clients {
+		select {
+		case c.out <- f:
+		default:
+			delete(s.clients, c)
+			close(c.out)
+			c.conn.Close()
+		}
+	}
+}
+
+func (s *supervisor) requestShutdown() {
+	select {
+	case s.shutdown <- struct{}{}:
+	default:
+	}
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		if ws, ok := exit.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+			return 128 + int(ws.Signal())
+		}
+		return exit.ExitCode()
+	}
+	return 1
+}
+
+func waitFor(wg *sync.WaitGroup, d time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+	}
+}
+
+func logWarnings(path, id string, warnings []string) {
+	if path == "" || len(warnings) == 0 {
+		return
+	}
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	for _, w := range warnings {
+		_, _ = fmt.Fprintf(f, "%s kandor[%s] warning: %s\n", time.Now().Format(time.RFC3339), id, w)
+	}
+}
+
+func (s *supervisor) run() int {
+	defer signal.Stop(s.sigs)
+	var waitErr error
+	shuttingDown := false
+	select {
+	case waitErr = <-s.childDone:
+	case <-s.shutdown:
+		shuttingDown = true
+	case <-s.sigs:
+		shuttingDown = true
+	}
+	if shuttingDown {
+		_ = s.child.Process.Signal(syscall.SIGTERM)
+		select {
+		case waitErr = <-s.childDone:
+		case <-time.After(killTimeout):
+			_ = s.child.Process.Kill()
+			waitErr = <-s.childDone
+		}
+	}
+	code := exitCode(waitErr)
+
+	select {
+	case <-s.outputDone:
+	case <-time.After(2 * time.Second):
+		s.master.Close()
+		<-s.outputDone
+	}
+
+	var warnings []string
+	sandbox.Audit(s.req.Git, s.req.Project, func(msg string) { warnings = append(warnings, msg) })
+	logWarnings(s.req.LogPath, s.id, warnings)
+	for _, p := range s.req.Cleanup {
+		os.RemoveAll(p)
+	}
+
+	s.mu.Lock()
+	s.finished = true
+	s.exit = &instance.Exit{Code: code, Warnings: warnings}
+	payload, _ := json.Marshal(*s.exit)
+	var clients []*client
+	for c := range s.clients {
+		c.exit = payload
+		clients = append(clients, c)
+		delete(s.clients, c)
+	}
+	s.mu.Unlock()
+
+	select {
+	case <-s.attachedCh:
+	default:
+		// The instance may exit before the launching client connects; keep
+		// the socket and scrollback alive briefly for it.
+		select {
+		case <-s.attachedCh:
+		case <-s.shutdown:
+		case <-time.After(graceAfterExit):
+		}
+	}
+
+	for _, c := range clients {
+		close(c.out)
+	}
+	// Clients that attach after the finished state was set get the exit
+	// frame synchronously in attach and close their own connection.
+
+	_ = s.ln.Close()
+	<-s.acceptCh
+	instance.Remove(s.req.InstanceDir, s.id)
+	os.Remove(s.sock)
+	waitFor(&s.writers, flushTimeout)
+	close(s.finishedCh)
+	waitFor(&s.handlers, flushTimeout)
+	s.master.Close()
+	return 0
+}
