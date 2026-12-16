@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -98,20 +99,62 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		return instance.WriteFrame(conn, typ, payload)
 	}
 
-	restore := func() {}
+	var termMu sync.Mutex
+	var old syscall.Termios
+	rawOn := false
+	var suspendLocal func() error
+	restore := func() {
+		termMu.Lock()
+		defer termMu.Unlock()
+		if rawOn {
+			rawOn = false
+			_ = pty.SetTermios(inFd, old)
+		}
+	}
 	if interactive {
-		old, err := pty.Raw(inFd)
+		var err error
+		old, err = pty.Raw(inFd)
 		if err != nil {
 			return 1, fmt.Errorf("cannot switch the terminal to raw mode: %w", err)
 		}
-		restored := false
-		restore = func() {
-			if !restored {
-				restored = true
-				_ = pty.SetTermios(inFd, old)
-			}
-		}
+		rawOn = true
 		defer restore()
+		// Ctrl-z suspends the attach client like a normal foreground program:
+		// restore the terminal, stop so the shell can take over, then re-enter
+		// raw mode and sync the window size after `fg`.
+		// shortcut: no escape to forward a literal Ctrl-z to the sandbox, and
+		// a suspended client can be dropped if output fills its 64-frame queue.
+		suspendLocal = func() error {
+			termMu.Lock()
+			if rawOn {
+				if err := pty.SetTermios(inFd, old); err != nil {
+					termMu.Unlock()
+					return fmt.Errorf("cannot restore the terminal: %w", err)
+				}
+				rawOn = false
+			}
+			runtime.LockOSThread()
+			killErr := syscall.Tgkill(os.Getpid(), syscall.Gettid(), syscall.SIGTSTP)
+			runtime.UnlockOSThread()
+			newOld, rawErr := pty.Raw(inFd)
+			if rawErr == nil {
+				old = newOld
+				rawOn = true
+			}
+			termMu.Unlock()
+			if rawErr != nil {
+				return fmt.Errorf("cannot switch the terminal back to raw mode: %w", rawErr)
+			}
+			if killErr != nil {
+				return fmt.Errorf("cannot suspend: %w", killErr)
+			}
+			if r, c, ok := pty.GetWinsize(inFd); ok {
+				if err := send(instance.FrameResize, instance.EncodeResize(r, c)); err != nil {
+					return fmt.Errorf("cannot sync the terminal size: %w", err)
+				}
+			}
+			return nil
+		}
 	}
 
 	stop := make(chan struct{})
@@ -132,7 +175,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		for {
 			n, rerr := in.Read(buf)
 			if n > 0 {
-				if interactive && detachPrefix != 0 {
+				if interactive {
 					var pending []byte
 					flush := func() bool {
 						if len(pending) == 0 {
@@ -147,21 +190,29 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 					detached := false
 					for _, b := range buf[:n] {
 						switch {
-						case b == detachPrefix && !prefix:
+						case detachPrefix != 0 && b == detachPrefix && !prefix:
 							if !flush() {
 								return
 							}
 							prefix = true
-						case prefix && (b == 'd' || b == 'D'):
+						case detachPrefix != 0 && prefix && (b == 'd' || b == 'D'):
 							if !flush() {
 								return
 							}
 							detached = true
 							requestDetach("detached")
-						case prefix && b == detachPrefix:
+						case detachPrefix != 0 && prefix && b == detachPrefix:
 							pending = append(pending, b)
 							prefix = false
-						case prefix:
+						case b == 0x1a && detachPrefix != 0x1a:
+							if !flush() {
+								return
+							}
+							prefix = false
+							if err := suspendLocal(); err != nil {
+								fmt.Fprintf(errw, "kandor: %v\n", err)
+							}
+						case detachPrefix != 0 && prefix:
 							prefix = false
 						default:
 							pending = append(pending, b)
@@ -232,7 +283,10 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		}
 		switch typ {
 		case instance.FrameOutput:
-			if err := writeAll(out, payload); err != nil {
+			termMu.Lock()
+			err := writeAll(out, payload)
+			termMu.Unlock()
+			if err != nil {
 				return 1, err
 			}
 		case instance.FrameExit:

@@ -21,7 +21,8 @@ command instead of an agent.
 
 Each run is a kandor instance on its own pseudo-terminal, kept alive by a
 detached supervisor: closing the terminal or pressing Ctrl-b d detaches
-and leaves it running. 'kandor list' shows the running instances, 'kandor
+and leaves it running. Ctrl-z suspends this command (fg resumes it) without
+pausing the sandbox. 'kandor list' shows the running instances, 'kandor
 attach [ID]' reattaches (the newest instance when ID is omitted), and
 'kandor kill ID' stops it.
 

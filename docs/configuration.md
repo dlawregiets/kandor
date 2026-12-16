@@ -31,7 +31,9 @@ Run `kandor --help` for the full list. Common options:
 | `--dry-run` | Print the planned bwrap command; creates nothing (redacts secrets) |
 
 The detach key is the prefix followed by `d` while attached; `kandor attach`
-reads it from the user configuration file (`[instances] detach_key`).
+reads it from the user configuration file (`[instances] detach_key`). When
+the prefix is not `ctrl-z`, pressing **Ctrl-z** suspends the attaching client
+(`fg` resumes it) instead of stopping the sandboxed agent.
 
 For safety, `--ro` and `--rw` refuse `/`, `$HOME`, ancestors of `$HOME`,
 `/run/user/$UID`, and top-level host directories such as `/tmp`, `/etc` or

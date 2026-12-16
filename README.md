@@ -181,8 +181,10 @@ kandor attach [ID]           # attach to one (newest when ID is omitted)
 kandor kill ID               # stop the sandbox and its supervisor
 ```
 
-Detaching with the detach key prints a notice. The instance disappears when the
-agent exits; its exit status is returned to whoever is attached then.
+Detaching with the detach key prints a notice. **Ctrl-z** while attached
+suspends the `kandor attach` client and returns to your shell (`fg` resumes
+it); it does not pause the agent. The instance disappears when the agent
+exits; its exit status is returned to whoever is attached then.
 Audit warnings raised while no client is attached go to
 `$XDG_STATE_HOME/kandor/instances.log`.
 
