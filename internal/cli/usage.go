@@ -60,8 +60,10 @@ Options:
                           separate from the sandbox.
       --no-new-session    Keep the sandbox's pseudo-terminal as its controlling
                           terminal (enables TUI resize)
-      --detach, -d        Start the instance and exit instead of attaching;
+           --detach, -d        Start the instance and exit instead of attaching;
                           prints the instance id
+      --detach-key KEY    Attach detach key: ctrl-a..ctrl-z or none (default
+                          ctrl-b; also [instances] detach_key in the config)
       --shell             Run a shell inside the sandbox instead of an agent
       --init-config       Create a commented config file at the standard path
                           (or $KANDOR_CONFIG) and exit; --agent sets

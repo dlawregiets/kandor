@@ -87,6 +87,7 @@ func options(r *Request) map[string]option {
 		"--no-protect-git":  {"git.protect", "", on(&o.ProtectGit, false)},
 		"--allow-userns":    {"sandbox.allow_userns", "", on(&o.AllowUserns, true)},
 		"--new-session":     {"sandbox.new_session", "", session(config.SessionOn)},
+		"--detach-key":      {"instances.detach_key", "--detach-key requires a key name", func(r *Request, v string) { o.DetachKey = v }},
 		"--no-new-session":  {"sandbox.new_session", "", session(config.SessionOff)},
 		"--shell":           {"", "", func(r *Request, _ string) { r.Shell = true }},
 		"--init-config":     {"", "", func(r *Request, _ string) { r.InitConfig = true }},

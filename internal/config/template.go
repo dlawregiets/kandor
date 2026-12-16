@@ -35,6 +35,9 @@ const template = `# kandor configuration file
 # allow_userns = false   # true: allow nested user namespaces (browsers); weakens the sandbox
 # new_session  = "auto"  # true or false: detach from the instance's private terminal (auto is off; may stop resizing)
 
+# [instances]
+# detach_key = "ctrl-b"  # attach detach prefix (ctrl-a..ctrl-z), or "none" to disable
+
 # [credentials]  # all off unless you turn them on
 # ssh             = false  # mount ~/.ssh read-only
 # ssh_agent       = false  # forward $SSH_AUTH_SOCK
@@ -91,6 +94,9 @@ const template = `# kandor configuration file
 # network      = true
 # allow_userns = false
 # new_session  = "auto"
+
+# [sections.example.instances]
+# detach_key = "ctrl-b"
 
 # [sections.example.credentials]
 # ssh             = false

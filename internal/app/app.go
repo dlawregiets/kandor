@@ -218,6 +218,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		return o.fail(err)
 	}
+	detachPrefix, err := attach.ParsePrefix(s.DetachKey)
+	if err != nil {
+		return o.fail(err)
+	}
 	if haveProj {
 		if w := config.WideningKeys(proj, mergeAgent); len(w) > 0 {
 			o.warn(fmt.Sprintf("%s widens the sandbox: %s", projPath, strings.Join(w, ", ")))
@@ -481,7 +485,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, resp.ID)
 		return 0
 	}
-	code, err := attach.Run(resp.Socket, stdin, stdout, stderr)
+	code, err := attach.Run(resp.Socket, detachPrefix, stdin, stdout, stderr)
 	if err != nil {
 		return o.fail(err)
 	}

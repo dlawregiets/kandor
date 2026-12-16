@@ -26,8 +26,12 @@ Run `kandor --help` for the full list. Common options:
 | `--allow-userns` | Allow nested user namespaces |
 | `--new-session` / `--no-new-session` | Detach from the instance's private pseudo-terminal vs. keep it as the controlling terminal (resizing) |
 | `--detach`, `-d` | Start the instance and exit without attaching; prints the instance id |
+| `--detach-key KEY` | Attach detach prefix: `ctrl-a`..`ctrl-z`, or `none` to disable (default `ctrl-b`) |
 | `--shell` | Run a shell inside the sandbox |
 | `--dry-run` | Print the planned bwrap command; creates nothing (redacts secrets) |
+
+The detach key is the prefix followed by `d` while attached; `kandor attach`
+reads it from the user configuration file (`[instances] detach_key`).
 
 For safety, `--ro` and `--rw` refuse `/`, `$HOME`, ancestors of `$HOME`,
 `/run/user/$UID`, and top-level host directories such as `/tmp`, `/etc` or
@@ -92,6 +96,9 @@ GOPROXY = "https://proxy.golang.org,direct"
 network      = true              # false = no network
 allow_userns = false
 new_session  = "auto"            # "auto", true or false; auto is off now that each instance owns a private terminal
+
+[instances]
+detach_key = "ctrl-b"            # attach prefix: ctrl-a..ctrl-z, or "none" to disable
 
 [credentials]                    # all off unless you turn them on
 ssh             = false

@@ -43,6 +43,14 @@ func TestCommandListShowsInstance(t *testing.T) {
 	}
 }
 
+func TestInvalidDetachKey(t *testing.T) {
+	configFile(t, "")
+	code, _, errs := call(t, "--dry-run", "--detach-key", "bogus")
+	if code != 1 || !strings.Contains(errs, "invalid detach key") {
+		t.Errorf("invalid detach key = %d, %q", code, errs)
+	}
+}
+
 func TestCommandAttachNoInstance(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	code, _, errs := call(t, "attach")

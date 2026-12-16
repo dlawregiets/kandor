@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -18,13 +19,33 @@ import (
 	"github.com/dlawregiets/kandor/internal/pty"
 )
 
-// detachKey is the tmux-style prefix: Ctrl-b d detaches.
-const detachKey = 0x02
+// DefaultPrefix is Ctrl-b, the default tmux-style detach prefix.
+const DefaultPrefix byte = 0x02
+
+// ParsePrefix parses a detach prefix: "ctrl-a".."ctrl-z" (or "C-a".."C-z"),
+// or "none" to disable the detach key. Empty means the default (Ctrl-b).
+func ParsePrefix(s string) (byte, error) {
+	if s == "" {
+		return DefaultPrefix, nil
+	}
+	name := strings.ToLower(strings.TrimSpace(s))
+	switch name {
+	case "none", "off":
+		return 0, nil
+	}
+	for _, p := range []string{"ctrl-", "c-"} {
+		if rest, ok := strings.CutPrefix(name, p); ok && len(rest) == 1 && rest[0] >= 'a' && rest[0] <= 'z' {
+			return rest[0] - 'a' + 1, nil
+		}
+	}
+	return 0, fmt.Errorf("invalid detach key %q (use ctrl-a..ctrl-z or none)", s)
+}
 
 // Run attaches to the instance listening on socket and copies the terminal
-// both ways until the instance exits or the user detaches. It returns the
-// instance's exit code, or 0 after a detach.
-func Run(socket string, in io.Reader, out, errw io.Writer) (int, error) {
+// both ways until the instance exits or the user detaches. A zero prefix
+// disables the detach key. It returns the instance's exit code, or 0 after a
+// detach.
+func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (int, error) {
 	interactive := false
 	var inFd uintptr
 	rows, cols := uint16(0), uint16(0)
@@ -111,7 +132,7 @@ func Run(socket string, in io.Reader, out, errw io.Writer) (int, error) {
 		for {
 			n, rerr := in.Read(buf)
 			if n > 0 {
-				if interactive {
+				if interactive && detachPrefix != 0 {
 					var pending []byte
 					flush := func() bool {
 						if len(pending) == 0 {
@@ -126,7 +147,7 @@ func Run(socket string, in io.Reader, out, errw io.Writer) (int, error) {
 					detached := false
 					for _, b := range buf[:n] {
 						switch {
-						case b == detachKey && !prefix:
+						case b == detachPrefix && !prefix:
 							if !flush() {
 								return
 							}
@@ -137,7 +158,7 @@ func Run(socket string, in io.Reader, out, errw io.Writer) (int, error) {
 							}
 							detached = true
 							requestDetach("detached")
-						case prefix && b == detachKey:
+						case prefix && b == detachPrefix:
 							pending = append(pending, b)
 							prefix = false
 						case prefix:

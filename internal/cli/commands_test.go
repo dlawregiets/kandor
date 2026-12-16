@@ -49,6 +49,16 @@ func TestParseInstanceCommands(t *testing.T) {
 	}
 }
 
+func TestParseDetachKey(t *testing.T) {
+	r := parse(t, "--detach-key", "ctrl-a")
+	if r.Overrides.DetachKey != "ctrl-a" {
+		t.Errorf("DetachKey = %q", r.Overrides.DetachKey)
+	}
+	if _, err := Parse([]string{"--detach-key"}, isSub); err == nil || err.Error() != "--detach-key requires a key name" {
+		t.Errorf("missing detach-key error = %v", err)
+	}
+}
+
 func TestParseDetach(t *testing.T) {
 	for _, args := range [][]string{{"--detach"}, {"-d"}} {
 		if r := parse(t, args...); !r.Detach {

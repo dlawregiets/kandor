@@ -35,6 +35,20 @@ func TestMergeDefaults(t *testing.T) {
 	}
 }
 
+func TestMergeDetachKey(t *testing.T) {
+	if s := merge(t, &File{}, Overrides{}, nil); s.DetachKey != "ctrl-b" {
+		t.Errorf("default DetachKey = %q", s.DetachKey)
+	}
+	s := merge(t, &File{Instances: InstancesSection{DetachKey: "ctrl-a"}}, Overrides{}, nil)
+	if s.DetachKey != "ctrl-a" {
+		t.Errorf("file DetachKey = %q", s.DetachKey)
+	}
+	s = merge(t, &File{Instances: InstancesSection{DetachKey: "ctrl-a"}}, Overrides{DetachKey: "none"}, nil)
+	if s.DetachKey != "none" {
+		t.Errorf("override DetachKey = %q", s.DetachKey)
+	}
+}
+
 func TestMergeCommandLineOverridesFile(t *testing.T) {
 	f := &File{Sandbox: SandboxSection{Network: ptr(false)}, Credentials: CredentialsSection{SSH: ptr(true)}}
 	s := merge(t, f, Overrides{Network: ptr(true), ProjectDir: "/p"}, nil)

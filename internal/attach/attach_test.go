@@ -52,7 +52,7 @@ func TestAttachOutputAndExit(t *testing.T) {
 		_ = instance.WriteFrame(conn, instance.FrameExit, ex)
 	})
 	var out, errs bytes.Buffer
-	code, err := Run(sock, strings.NewReader(""), &out, &errs)
+	code, err := Run(sock, DefaultPrefix, strings.NewReader(""), &out, &errs)
 	<-done
 	if err != nil {
 		t.Fatal(err)
@@ -65,6 +65,28 @@ func TestAttachOutputAndExit(t *testing.T) {
 	}
 	if !strings.Contains(errs.String(), "careful") {
 		t.Errorf("warning missing from %q", errs.String())
+	}
+}
+
+func TestParsePrefix(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		want byte
+		err  bool
+	}{
+		{"", DefaultPrefix, false},
+		{"ctrl-a", 0x01, false},
+		{"C-b", 0x02, false},
+		{"CTRL-Z", 0x1a, false},
+		{"none", 0, false},
+		{"off", 0, false},
+		{"ctrl-1", 0, true},
+		{"bogus", 0, true},
+	} {
+		got, err := ParsePrefix(c.in)
+		if (err != nil) != c.err || (err == nil && got != c.want) {
+			t.Errorf("ParsePrefix(%q) = %v, %v; want %v, err=%v", c.in, got, err, c.want, c.err)
+		}
 	}
 }
 
@@ -85,7 +107,7 @@ func TestAttachRefused(t *testing.T) {
 	sock, done := startFake(t, func(conn net.Conn, _ instance.Control) {
 		_, _ = conn.Write([]byte("{\"error\":\"already attached\"}\n"))
 	})
-	code, err := Run(sock, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
+	code, err := Run(sock, DefaultPrefix, strings.NewReader(""), &bytes.Buffer{}, &bytes.Buffer{})
 	<-done
 	if code == 0 || err == nil || !strings.Contains(err.Error(), "already attached") {
 		t.Errorf("Run = %d, %v", code, err)

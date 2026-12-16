@@ -96,6 +96,7 @@ var labels = map[string]classifier{
 	"sandbox.network":             boolean(Widens, Narrows),
 	"sandbox.allow_userns":        boolean(Widens, Narrows),
 	"sandbox.new_session":         session,
+	"instances.detach_key":        text(Neutral),
 	"credentials.ssh":             boolean(Widens, Narrows),
 	"credentials.ssh_agent":       boolean(Widens, Narrows),
 	"credentials.git_credentials": boolean(Widens, Narrows),

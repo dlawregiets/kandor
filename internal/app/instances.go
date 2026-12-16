@@ -10,6 +10,7 @@ import (
 
 	"github.com/dlawregiets/kandor/internal/attach"
 	"github.com/dlawregiets/kandor/internal/cli"
+	"github.com/dlawregiets/kandor/internal/config"
 	"github.com/dlawregiets/kandor/internal/instance"
 	"github.com/dlawregiets/kandor/internal/paths"
 	"github.com/dlawregiets/kandor/internal/pty"
@@ -97,7 +98,17 @@ func runCommand(pre cli.Request, stdin io.Reader, stdout, stderr io.Writer) int 
 		if err != nil {
 			return o.fail(err)
 		}
-		code, err := attach.Run(info.Socket, stdin, stdout, stderr)
+		key := ""
+		if file, err := config.Load(config.Locate(os.Getenv).TOML); err != nil {
+			return o.fail(err)
+		} else if file != nil {
+			key = file.Instances.DetachKey
+		}
+		prefix, err := attach.ParsePrefix(key)
+		if err != nil {
+			return o.fail(err)
+		}
+		code, err := attach.Run(info.Socket, prefix, stdin, stdout, stderr)
 		if err != nil {
 			return o.fail(err)
 		}

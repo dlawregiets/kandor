@@ -168,7 +168,9 @@ kandor --dry-run
 
 Like tmux, each run is an **instance** that lives on its own pseudo-terminal
 under a detached supervisor. Closing the terminal, sending the client a
-signal, or pressing **Ctrl-b d** detaches it and leaves it running; the next
+signal, or pressing the detach key (**Ctrl-b** then **d** by default; set
+`[instances] detach_key` or `--detach-key` to `ctrl-a`..`ctrl-z`, or `none` to
+disable) detaches it and leaves it running; the next
 `kandor attach` picks up where it left off with recent output replayed (up
 to 1 MiB of scrollback; kandor does not emulate a screen).
 
@@ -179,7 +181,7 @@ kandor attach [ID]           # attach to one (newest when ID is omitted)
 kandor kill ID               # stop the sandbox and its supervisor
 ```
 
-Detaching with Ctrl-b d prints a notice. The instance disappears when the
+Detaching with the detach key prints a notice. The instance disappears when the
 agent exits; its exit status is returned to whoever is attached then.
 Audit warnings raised while no client is attached go to
 `$XDG_STATE_HOME/kandor/instances.log`.
