@@ -168,10 +168,11 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		_ = conn.Close()
 	}
 
-	// Terminal input and the tmux-style detach prefix.
+	// Terminal input, the detach prefix and Ctrl-z.
 	go func() {
 		buf := make([]byte, 32*1024)
 		prefix := false
+		var dec keyDecoder
 		for {
 			n, rerr := in.Read(buf)
 			if n > 0 {
@@ -188,34 +189,98 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 						return true
 					}
 					detached := false
-					for _, b := range buf[:n] {
+					for _, ev := range dec.feed(buf[:n]) {
 						switch {
-						case detachPrefix != 0 && b == detachPrefix && !prefix:
-							if !flush() {
-								return
+						case ev.ctrl != 0:
+							isPrefix := detachPrefix != 0 && ev.ctrl == detachPrefix
+							isSuspend := ev.ctrl == 0x1a && detachPrefix != 0x1a
+							if ev.release {
+								if isPrefix || isSuspend || prefix {
+									continue
+								}
+								pending = append(pending, ev.raw...)
+								continue
 							}
-							prefix = true
-						case detachPrefix != 0 && prefix && (b == 'd' || b == 'D'):
-							if !flush() {
-								return
+							if isPrefix {
+								if !flush() {
+									return
+								}
+								prefix = true
+							} else if isSuspend {
+								if !flush() {
+									return
+								}
+								prefix = false
+								if err := suspendLocal(); err != nil {
+									fmt.Fprintf(errw, "kandor: %v\n", err)
+								}
+							} else if prefix {
+								prefix = false
+							} else {
+								pending = append(pending, ev.raw...)
 							}
-							detached = true
-							requestDetach("detached")
-						case detachPrefix != 0 && prefix && b == detachPrefix:
-							pending = append(pending, b)
-							prefix = false
-						case b == 0x1a && detachPrefix != 0x1a:
-							if !flush() {
-								return
+						case ev.letter != 0:
+							if ev.release {
+								if !prefix {
+									pending = append(pending, ev.raw...)
+								}
+								continue
 							}
-							prefix = false
-							if err := suspendLocal(); err != nil {
-								fmt.Fprintf(errw, "kandor: %v\n", err)
+							if prefix {
+								if ev.letter == 'd' || ev.letter == 'D' {
+									if !flush() {
+										return
+									}
+									detached = true
+									requestDetach("detached")
+								} else {
+									prefix = false
+								}
+								continue
 							}
-						case detachPrefix != 0 && prefix:
-							prefix = false
+							pending = append(pending, ev.raw...)
 						default:
-							pending = append(pending, b)
+							if len(ev.raw) > 0 && ev.raw[0] == 0x1b {
+								if prefix {
+									prefix = false
+								} else {
+									pending = append(pending, ev.raw...)
+								}
+								continue
+							}
+							for _, b := range ev.raw {
+								switch {
+								case detachPrefix != 0 && b == detachPrefix && !prefix:
+									if !flush() {
+										return
+									}
+									prefix = true
+								case detachPrefix != 0 && prefix && (b == 'd' || b == 'D'):
+									if !flush() {
+										return
+									}
+									detached = true
+									requestDetach("detached")
+								case detachPrefix != 0 && prefix && b == detachPrefix:
+									pending = append(pending, b)
+									prefix = false
+								case b == 0x1a && detachPrefix != 0x1a:
+									if !flush() {
+										return
+									}
+									prefix = false
+									if err := suspendLocal(); err != nil {
+										fmt.Fprintf(errw, "kandor: %v\n", err)
+									}
+								case detachPrefix != 0 && prefix:
+									prefix = false
+								default:
+									pending = append(pending, b)
+								}
+								if detached {
+									break
+								}
+							}
 						}
 						if detached {
 							break

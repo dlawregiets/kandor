@@ -21,7 +21,12 @@ func TestHelperAttachProcess(t *testing.T) {
 	if os.Getenv("KANDOR_ATTACH_HELPER") == "" {
 		return
 	}
-	code, err := Run(os.Getenv("KANDOR_ATTACH_SOCK"), DefaultPrefix, os.Stdin, os.Stdout, os.Stderr)
+	prefix, err := ParsePrefix(os.Getenv("KANDOR_ATTACH_PREFIX"))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	code, err := Run(os.Getenv("KANDOR_ATTACH_SOCK"), prefix, os.Stdin, os.Stdout, os.Stderr)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 	}
@@ -97,7 +102,7 @@ func TestAttachSuspendsOnCtrlZ(t *testing.T) {
 	go func() { _, _ = io.Copy(io.Discard, master) }()
 
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperAttachProcess$")
-	cmd.Env = append(os.Environ(), "KANDOR_ATTACH_HELPER=1", "KANDOR_ATTACH_SOCK="+sock)
+	cmd.Env = append(os.Environ(), "KANDOR_ATTACH_HELPER=1", "KANDOR_ATTACH_PREFIX=ctrl-k", "KANDOR_ATTACH_SOCK="+sock)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
@@ -147,7 +152,7 @@ func TestAttachSuspendsOnCtrlZ(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectInput("a")
-	if _, err := master.Write([]byte{0x1a}); err != nil {
+	if _, err := master.Write([]byte("\x1b[122;5:1u")); err != nil {
 		t.Fatal(err)
 	}
 	ws, err := wait(syscall.WUNTRACED)
@@ -183,8 +188,13 @@ func TestAttachSuspendsOnCtrlZ(t *testing.T) {
 	} else if term.Lflag&(syscall.ICANON|syscall.ECHO) != 0 {
 		t.Errorf("terminal not raw after resume")
 	}
+	if _, err := master.Write([]byte("\x1b[120;1u")); err != nil {
+		t.Fatal(err)
+	}
+	expectInput("\x1b[120;1u")
 
-	if _, err := master.Write([]byte{DefaultPrefix, 'd'}); err != nil {
+	// Prefix press, its release, then plain-key d (all CSI u with events).
+	if _, err := master.Write([]byte("\x1b[107;5:1u\x1b[107;5:3u\x1b[100;1u")); err != nil {
 		t.Fatal(err)
 	}
 	ws, err = wait(0)

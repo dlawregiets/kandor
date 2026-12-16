@@ -334,7 +334,7 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 	s.markAttachedLocked()
 	s.writers.Add(1)
 	if ctl.Rows > 0 && ctl.Cols > 0 {
-		_ = pty.SetWinsize(s.master.Fd(), ctl.Rows, ctl.Cols)
+		applyWinsize(s.master, ctl.Rows, ctl.Cols)
 	}
 	s.mu.Unlock()
 
@@ -352,9 +352,27 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 			}
 		case instance.FrameResize:
 			if rows, cols, ok := instance.DecodeResize(payload); ok {
-				_ = pty.SetWinsize(s.master.Fd(), rows, cols)
+				applyWinsize(s.master, rows, cols)
 			}
 		}
+	}
+}
+
+// applyWinsize updates the sandbox terminal size and forces SIGWINCH when
+// the size did not change, so an agent redraws after an attach or resume.
+func applyWinsize(master *os.File, rows, cols uint16) {
+	if rows == 0 {
+		rows = 24
+	}
+	if cols == 0 {
+		cols = 80
+	}
+	oldRows, oldCols, ok := pty.GetWinsize(master.Fd())
+	if err := pty.SetWinsize(master.Fd(), rows, cols); err != nil {
+		return
+	}
+	if ok && oldRows == rows && oldCols == cols {
+		_ = pty.SignalForeground(master.Fd(), syscall.SIGWINCH)
 	}
 }
 
