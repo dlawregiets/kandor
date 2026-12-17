@@ -177,7 +177,7 @@ to 1 MiB of scrollback; kandor does not emulate a screen).
 ```sh
 kandor --detach              # start and print the instance id
 kandor list                  # running instances (alias: ls)
-kandor attach [ID]           # attach to one (newest when ID is omitted)
+kandor attach [ID]           # attach to one (alias: at; newest when ID is omitted)
 kandor kill ID               # stop the sandbox and its supervisor
 ```
 

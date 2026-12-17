@@ -204,7 +204,7 @@ func subcommandIndex(args []string) (string, bool) {
 	switch args[0] {
 	case "list", "ls":
 		return "list", true
-	case "attach":
+	case "attach", "at":
 		return "attach", true
 	case "kill":
 		return "kill", true

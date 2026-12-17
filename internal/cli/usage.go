@@ -80,7 +80,7 @@ Options:
   -h, --help              Show this help
   -V, --version           Show the wrapper version
 
-Instance commands (list/ls, attach, kill) are recognised only as the first
+Instance commands (list/ls, attach/at, kill) are recognised only as the first
 argument; use "--" before one to pass it to the agent instead.
 
 Everything after "--" is passed to the agent verbatim.  Unknown options are

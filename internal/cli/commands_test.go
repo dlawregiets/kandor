@@ -19,6 +19,10 @@ func TestParseInstanceCommands(t *testing.T) {
 	if r.Command != "attach" || r.Instance != "" {
 		t.Errorf("attach without id = %+v", r)
 	}
+	r = parse(t, "at", "abc123")
+	if r.Command != "attach" || r.Instance != "abc123" {
+		t.Errorf("at = %+v", r)
+	}
 	r = parse(t, "kill", "abc123")
 	if r.Command != "kill" || r.Instance != "abc123" {
 		t.Errorf("kill = %+v", r)
