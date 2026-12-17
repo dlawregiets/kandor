@@ -175,6 +175,9 @@ func startInstance(exe, dir, agentName string) (string, []string, error) {
 		args = append(args, "--agent", agentName)
 	}
 	args = append(args, "--detach")
+	// Stdin stays nil (the child gets /dev/null): the brain's terminal belongs
+	// to the TUI, and launchInstance gives a --detach instance its own
+	// pseudo-terminal anyway.
 	cmd := exec.Command(exe, args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb

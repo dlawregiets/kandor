@@ -172,3 +172,21 @@ func TestPickerClearsStaleReadFailure(t *testing.T) {
 		t.Errorf("stale failure after a readable directory: %q", m.failure)
 	}
 }
+
+// The brain pins the arguments of the instance it starts: kandor infers the
+// rest (interactivity, pseudo-terminal) from --detach.
+func TestStartInstancePassesAgentArgs(t *testing.T) {
+	for _, c := range []struct{ agentName, want string }{
+		{"aider", "-C /tmp/proj --agent aider --detach"},
+		{"", "-C /tmp/proj --detach"},
+	} {
+		script := stubExe(t, "fake-kandor", `printf '%s\n' "$*"`+"\n")
+		id, _, err := startInstance(script, "/tmp/proj", c.agentName)
+		if err != nil {
+			t.Fatalf("startInstance(%q): %v", c.agentName, err)
+		}
+		if id != c.want {
+			t.Errorf("args = %q, want %q", id, c.want)
+		}
+	}
+}
