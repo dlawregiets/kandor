@@ -27,6 +27,13 @@ func TestParseInstanceCommands(t *testing.T) {
 	if r.Command != "kill" || r.Instance != "abc123" {
 		t.Errorf("kill = %+v", r)
 	}
+	r = parse(t, "brain")
+	if r.Command != "brain" {
+		t.Errorf("brain = %+v", r)
+	}
+	if _, err := Parse([]string{"brain", "extra"}, isSub); err == nil {
+		t.Error("brain with argument was accepted")
+	}
 	if _, err := Parse([]string{"kill"}, isSub); err == nil {
 		t.Error("kill without id was accepted")
 	}

@@ -209,6 +209,8 @@ func subcommandIndex(args []string) (string, bool) {
 		return "attach", true
 	case "kill":
 		return "kill", true
+	case "brain":
+		return "brain", true
 	}
 	return "", false
 }
@@ -259,6 +261,10 @@ func Parse(args []string, isSubcommand func(string) bool) (Request, error) {
 				return Request{}, errors.New("kill requires an instance id")
 			}
 			r.Instance = rest[0]
+		case "brain":
+			if len(rest) > 0 {
+				return Request{}, errors.New("brain takes no arguments")
+			}
 		}
 		r.Command = cmd
 		return r, nil

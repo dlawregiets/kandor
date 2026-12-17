@@ -8,7 +8,7 @@ const usage = `Run a coding agent inside a bubblewrap sandbox.
 Usage:
   kandor [options] [--] [agent arguments...]
   kandor [options] exec [--] CMD...
-  kandor list | attach [ID] | kill ID
+  kandor list | attach [ID] | kill ID | brain
 
 The current directory (or --dir) is the only project directory mounted
 read-write.  Your home directory is hidden.  --agent picks the coding agent:
@@ -25,7 +25,9 @@ and leaves it running. Ctrl-z suspends this command (fg resumes it) without
 pausing the sandbox, unless the detach key is 'none' (then Ctrl-z is
 forwarded to the sandbox). 'kandor list' shows the running instances, 'kandor
 attach [ID]' reattaches (the newest instance when ID is omitted), and
-'kandor kill ID' stops it.
+'kandor kill ID' stops it. 'kandor brain' opens a host-side TUI to list,
+create and attach to instances; detaching from an instance attached there
+returns to the brain.
 
 Options:
   -C, --dir DIR           Project directory (default: current directory)
@@ -110,6 +112,7 @@ Examples:
   kandor list
   kandor attach a1b2c3
   kandor kill a1b2c3
+  kandor brain
 
 Configuration files:
   $KANDOR_CONFIG, or $XDG_CONFIG_HOME/kandor/config.toml
