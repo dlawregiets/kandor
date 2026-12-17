@@ -14,7 +14,8 @@ const template = `# kandor configuration file
 # "# " to change one.  Command-line options override this file, and unknown
 # settings are errors.  A ".kandor.toml" file in the project directory adds
 # project-specific settings and an include list on top of this file; the
-# "default" section below always applies.
+# "default" section below always applies.  Only that project file may set
+# unsandboxed=true, which runs the agent on the host without the sandbox.
 
 # include = []  # named stacks from [sections.*] to always apply, e.g. ["go"]
 

@@ -49,10 +49,11 @@ func TestLoadProjectLegacy(t *testing.T) {
 
 func TestWideningKeys(t *testing.T) {
 	proj := &File{
-		Mounts:  MountLists{ReadOnly: []string{"~/ro"}, ReadWrite: []string{"~/rw"}},
-		Env:     EnvSection{Pass: []string{"TOKEN"}, Set: map[string]string{"A": "1"}},
-		Sandbox: SandboxSection{Network: ptr(true)},
-		Git:     GitSection{Protect: ptr(false)},
+		Mounts:      MountLists{ReadOnly: []string{"~/ro"}, ReadWrite: []string{"~/rw"}},
+		Env:         EnvSection{Pass: []string{"TOKEN"}, Set: map[string]string{"A": "1"}},
+		Unsandboxed: ptr(true),
+		Sandbox:     SandboxSection{Network: ptr(true)},
+		Git:         GitSection{Protect: ptr(false)},
 		Agents: map[string]AgentSection{"opencode": {
 			Binary: ptr("/x"),
 			Paths: AgentPaths{
@@ -66,7 +67,7 @@ func TestWideningKeys(t *testing.T) {
 	}
 	got := WideningKeys(proj, "opencode")
 	want := []string{
-		"mounts.read_only", "mounts.read_write", "env.pass", "env.set",
+		"mounts.read_only", "mounts.read_write", "env.pass", "env.set", "unsandboxed",
 		"sandbox.network", "git.protect", "agents.opencode.binary",
 		"agents.opencode.paths.share", "agents.opencode.paths.copy",
 		"agents.opencode.paths.ro",

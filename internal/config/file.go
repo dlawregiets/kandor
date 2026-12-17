@@ -19,6 +19,10 @@ type File struct {
 	// over it, a project file overrides the user file for that project, and
 	// it falls back to "opencode".
 	DefaultAgent string `toml:"default_agent,omitempty"`
+	// Unsandboxed runs the agent directly on the host without the sandbox.
+	// Only a project .kandor.toml may set it; Merge rejects it in the user
+	// file, and a named section cannot carry it.
+	Unsandboxed *bool `toml:"unsandboxed,omitempty"`
 	// Sections is a library of named, reusable stacks of settings (such as
 	// "go" or "python").  They apply only when included: the "default"
 	// section is always included, and a project file opts into more with

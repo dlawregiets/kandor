@@ -61,6 +61,11 @@ func TestTemplateAgent(t *testing.T) {
 func TestTemplateMentionsEveryKey(t *testing.T) {
 	tmpl := Template("")
 	for _, k := range Keys() {
+		// Only a project .kandor.toml may set unsandboxed; the user
+		// template mentions it in prose instead of as a default.
+		if k == "unsandboxed" {
+			continue
+		}
 		k = strings.Replace(k, "agents.*", "agents.opencode", 1)
 		k = strings.Replace(k, "sections.*", "sections.example", 1)
 		if !strings.Contains(k, ".") {

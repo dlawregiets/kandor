@@ -162,6 +162,12 @@ also define a new `[agents.<name>]` section, so experimenting with a harness
 does not require changing the user configuration. *kandor* prints
 `kandor: using agent "..." from ...` when the project selects the agent.
 
+Only a project file may set `unsandboxed = true`. *kandor* then skips
+bubblewrap and launches the agent directly with your host environment, so
+the sandbox does not block work such as running kandor's own test suite.
+*kandor* prints a warning naming the file on every such run. The user
+configuration file rejects the key.
+
 The user file may define any number of named stacks under `[sections.*]`,
 with the same settings as the top level. The `[sections.default]` stack, when
 defined, always applies:

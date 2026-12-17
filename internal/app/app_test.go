@@ -190,6 +190,42 @@ func TestMainDryRunNeedsNoWritableTmp(t *testing.T) {
 	}
 }
 
+func TestMainUserUnsandboxedRejected(t *testing.T) {
+	configFile(t, "unsandboxed = true\n")
+	code, _, errs := call(t, "--dry-run")
+	if code != 1 || !strings.Contains(errs, "unsandboxed may only be set in a project .kandor.toml") {
+		t.Errorf("code = %d, stderr = %q", code, errs)
+	}
+}
+
+// An unsandboxed project runs the agent with the host environment and needs
+// no bubblewrap at all.
+func TestMainProjectUnsandboxed(t *testing.T) {
+	configFile(t, "")
+	t.Setenv("KANDOR_BIN", "/usr/bin/true")
+	t.Setenv("KANDOR_TEST_HOST_ONLY", "kept")
+	project, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.WriteFile(config.ProjectPath(project), []byte("unsandboxed = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin, _ := filepath.EvalSymlinks("/usr/bin/true")
+	code, out, errs := call(t, "-C", project, "--dry-run", "--", "--continue")
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, errs)
+	}
+	if !strings.Contains(errs, "kandor: warning: "+config.ProjectPath(project)+" sets unsandboxed") {
+		t.Errorf("no unsandboxed warning in stderr: %q", errs)
+	}
+	if strings.Contains(out, "bwrap") {
+		t.Errorf("unsandboxed dry-run still plans bwrap:\n%s", out)
+	}
+	for _, want := range []string{"KANDOR_TEST_HOST_ONLY=kept", bin + " --standalone --continue"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("dry-run is missing %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestWritableMounts(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	a, b, link := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "link")
@@ -237,7 +273,7 @@ func TestConfirmReadOnlyProject(t *testing.T) {
 
 // bindSource returns the source of the bind that mounts dest.
 func bindSource(out, dest string) (string, bool) {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		fields := strings.Fields(line)
 		for i := 0; i+2 < len(fields); i++ {
 			if (fields[i] == "--bind" || fields[i] == "--ro-bind") && fields[i+2] == dest {

@@ -224,7 +224,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return o.fail(err)
 	}
 	if haveProj {
-		if w := config.WideningKeys(proj, mergeAgent); len(w) > 0 {
+		if s.Unsandboxed {
+			o.warn(fmt.Sprintf("%s sets unsandboxed: the agent runs directly on the host without a sandbox", projPath))
+		} else if w := config.WideningKeys(proj, mergeAgent); len(w) > 0 {
 			o.warn(fmt.Sprintf("%s widens the sandbox: %s", projPath, strings.Join(w, ", ")))
 		}
 	}
@@ -236,17 +238,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return o.fail(err)
 	}
 
-	if _, err := exec.LookPath("bwrap"); err != nil {
-		return o.fail(errors.New("bubblewrap (bwrap) is not installed"))
-	}
-	help, _ := exec.Command("bwrap", "--help").CombinedOutput()
-	if len(help) == 0 {
-		return o.fail(errors.New("bwrap does not appear to work"))
-	}
-	features := sandbox.ParseFeatures(string(help))
-	if !req.DryRun {
-		if err := runner.Preflight(features); err != nil {
-			return o.fail(err)
+	var features sandbox.Features
+	if !s.Unsandboxed {
+		if _, err := exec.LookPath("bwrap"); err != nil {
+			return o.fail(errors.New("bubblewrap (bwrap) is not installed"))
+		}
+		help, _ := exec.Command("bwrap", "--help").CombinedOutput()
+		if len(help) == 0 {
+			return o.fail(errors.New("bwrap does not appear to work"))
+		}
+		features = sandbox.ParseFeatures(string(help))
+		if !req.DryRun {
+			if err := runner.Preflight(features); err != nil {
+				return o.fail(err)
+			}
 		}
 	}
 
@@ -258,7 +263,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return o.fail(err)
 		}
 		execCmd = append([]string{binary}, execArgs...)
-		if s.Isolated {
+		if s.Isolated && !s.Unsandboxed {
 			o.warn("exec always uses a temporary profile; ignoring the isolated profile settings")
 			s.Isolated = false
 		}
@@ -266,6 +271,44 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if binary, err = findBinary(req.Shell, s.AgentBinary, ag); err != nil {
 			return o.fail(err)
 		}
+	}
+
+	var cmd []string
+	if req.Exec {
+		cmd = execCmd
+	} else if req.Shell {
+		cmd = append([]string{binary, "-l"}, req.AgentArgs...)
+	} else if cmd, err = ag.Command(binary, req.AgentArgs); err != nil {
+		return o.fail(err)
+	}
+	label := agentName
+	if req.Exec {
+		label = "exec"
+	} else if req.Shell {
+		label = "shell"
+	}
+
+	if s.Unsandboxed {
+		// No sandbox: launch the agent with the host environment, as a
+		// shell in the project would.
+		env := hostEnv(os.Environ())
+		if req.Verbose {
+			o.log("project:  " + s.ProjectDir)
+			o.log("command:  " + binary)
+		}
+		if req.DryRun {
+			fmt.Fprintln(stdout, sandbox.FormatCommand(env, cmd))
+			return 0
+		}
+		guard := runner.NewGuard()
+		defer guard.Stop()
+		return launchInstance(o, req, s.ProjectDir, detachPrefix, guard, serve.Request{
+			Argv:        cmd,
+			Env:         env,
+			Agent:       label,
+			InstanceDir: instanceDir(),
+			DetachKey:   s.DetachKey,
+		}, nil, stdin, stdout, stderr)
 	}
 
 	resolve := func(env, fallback string) string {
@@ -414,15 +457,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	env := sandbox.EnvList(vars)
 
-	var cmd []string
-	if req.Exec {
-		cmd = execCmd
-	} else if req.Shell {
-		cmd = append([]string{binary, "-l"}, req.AgentArgs...)
-	} else if cmd, err = ag.Command(binary, req.AgentArgs); err != nil {
-		return o.fail(err)
-	}
-
 	if req.Verbose {
 		o.log("project:  " + s.ProjectDir)
 		if haveProj {
@@ -454,34 +488,35 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	}
 
-	label := agentName
-	if req.Exec {
-		label = "exec"
-	} else if req.Shell {
-		label = "shell"
-	}
-	rows, cols, tty := initialTerminalSize(stdin, stdout)
-	create := serve.Request{
+	return launchInstance(o, req, s.ProjectDir, detachPrefix, guard, serve.Request{
 		Argv:        argv,
 		Env:         env,
-		Project:     s.ProjectDir,
 		Agent:       label,
 		InstanceDir: instDir,
 		Cleanup:     cleanupPaths,
 		Git:         mounts.Git,
-		Rows:        rows,
-		Cols:        cols,
-		Tty:         tty,
 		DetachKey:   s.DetachKey,
-		StdinEOF:    req.Detach && !tty,
 		SharedPID:   sharedPID,
 		LogPath:     filepath.Join(host.State, "kandor", "instances.log"),
-	}
+	}, func() { cleanupNeeded = false }, stdin, stdout, stderr)
+}
+
+// launchInstance hands create to the instance supervisor and attaches to the
+// new instance.  started, when not nil, runs once the supervisor owns the
+// foreground's temporary files.  A signal during startup ends the run after
+// the instance is killed, so the deferred cleanup can run.
+func launchInstance(o output, req cli.Request, project string, detachPrefix byte, guard *runner.Guard, create serve.Request, started func(), stdin io.Reader, stdout, stderr io.Writer) int {
+	rows, cols, tty := initialTerminalSize(stdin, stdout)
+	create.Project = project
+	create.Rows, create.Cols, create.Tty = rows, cols, tty
+	create.StdinEOF = req.Detach && !tty
 	resp, err := serve.Start(create)
 	if err != nil {
 		return o.fail(err)
 	}
-	cleanupNeeded = false
+	if started != nil {
+		started()
+	}
 	if sig, ok := guard.Pending(); ok {
 		guard.Stop()
 		_ = attach.Kill(resp.Socket)
@@ -494,7 +529,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	code, err := attach.Run(resp.Socket, detachPrefix, stdin, stdout, stderr)
 	if err != nil {
-		return o.fail(stopAfterAttachFailure(instDir, resp, err))
+		return o.fail(stopAfterAttachFailure(create.InstanceDir, resp, err))
 	}
 	return code
 }
@@ -515,6 +550,18 @@ func attachFailure(instDir, id string, err error) error {
 		return fmt.Errorf("cannot attach to instance %s: %w", id, err)
 	}
 	return fmt.Errorf("cannot attach to instance %s (still running, use 'kandor kill %s'): %w", id, id, err)
+}
+
+// hostEnv returns the host environment without kandor's internal process
+// title marker, which would stop a nested kandor from naming itself.
+func hostEnv(environ []string) []string {
+	out := make([]string, 0, len(environ))
+	for _, kv := range environ {
+		if !strings.HasPrefix(kv, "KANDOR_TITLE_SET=") {
+			out = append(out, kv)
+		}
+	}
+	return out
 }
 
 // confirmReadOnlyProject warns and asks before starting when the planned

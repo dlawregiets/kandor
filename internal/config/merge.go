@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -36,6 +37,9 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 	if len(project.Sections) > 0 {
 		return Settings{}, fmt.Errorf("sections must be defined in the user configuration file, not the project one")
 	}
+	if user.Unsandboxed != nil {
+		return Settings{}, errors.New("unsandboxed may only be set in a project .kandor.toml")
+	}
 	layers, projectFrom, err := resolveLayers(user, project, agent)
 	if err != nil {
 		return Settings{}, err
@@ -69,6 +73,7 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 		set(&s.MountGitConfig, l.Git.MountConfig)
 		set(&s.ProtectGit, l.Git.Protect)
 		set(&s.Seed, l.Profile.Seed)
+		set(&s.Unsandboxed, l.Unsandboxed)
 
 		// A profile name implies an isolated profile, like --profile,
 		// unless the same layer also says explicitly whether to isolate.
