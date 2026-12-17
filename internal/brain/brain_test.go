@@ -25,7 +25,7 @@ func stubExe(t *testing.T, name, body string) string {
 func TestStartInstanceParsesIDNoticesAndErrors(t *testing.T) {
 	dir := t.TempDir()
 	exe := stubExe(t, "kandor", "printf 'abc123\\n'\nprintf 'kandor: warning: widens the sandbox: env.pass\\n' >&2\n")
-	id, notices, err := startInstance(exe, dir)
+	id, notices, err := startInstance(exe, dir, "")
 	if err != nil || id != "abc123" {
 		t.Fatalf("startInstance = %q, %v, %v", id, notices, err)
 	}
@@ -35,17 +35,17 @@ func TestStartInstanceParsesIDNoticesAndErrors(t *testing.T) {
 
 	// A failed launch reports kandor's own line, not the exit status.
 	fail := stubExe(t, "fail", "printf 'kandor: error: refusing to use HOME as the project directory\\n' >&2\nexit 1\n")
-	if _, _, err := startInstance(fail, dir); err == nil || !strings.Contains(err.Error(), "refusing to use HOME") {
+	if _, _, err := startInstance(fail, dir, ""); err == nil || !strings.Contains(err.Error(), "refusing to use HOME") {
 		t.Errorf("failure error = %v", err)
 	}
 
 	// A silent launch without an id is a failure too.
 	silent := stubExe(t, "silent", "exit 0\n")
-	if _, _, err := startInstance(silent, dir); err == nil || !strings.Contains(err.Error(), "did not report an id") {
+	if _, _, err := startInstance(silent, dir, ""); err == nil || !strings.Contains(err.Error(), "did not report an id") {
 		t.Errorf("missing id error = %v", err)
 	}
 
-	if _, _, err := startInstance(filepath.Join(dir, "missing"), dir); err == nil {
+	if _, _, err := startInstance(filepath.Join(dir, "missing"), dir, ""); err == nil {
 		t.Error("a missing kandor executable did not fail")
 	}
 }

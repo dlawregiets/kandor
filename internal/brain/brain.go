@@ -13,6 +13,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/dlawregiets/kandor/internal/agent"
 	"github.com/dlawregiets/kandor/internal/attach"
 	"github.com/dlawregiets/kandor/internal/config"
 	"github.com/dlawregiets/kandor/internal/instance"
@@ -70,7 +71,8 @@ type system struct {
 	kill          func(socket string) error
 	attach        func(id string) tea.Cmd
 	initProject   func(dir string) tea.Cmd
-	create        func(dir string) (id string, notices []string, err error)
+	agentChoices  func(dir string) (defaultAgent string, known []string, err error)
+	create        func(dir, agentName string) (id string, notices []string, err error)
 	readDir       func(dir string) ([]os.DirEntry, error)
 	projectExists func(dir string) bool
 }
@@ -101,8 +103,9 @@ func newSystem(instDir, detachKey string) system {
 				return initDoneMsg{dir: dir, err: err}
 			})
 		},
-		create: func(dir string) (string, []string, error) {
-			return startInstance(exe, dir)
+		agentChoices: agentChoices,
+		create: func(dir, agentName string) (string, []string, error) {
+			return startInstance(exe, dir, agentName)
 		},
 		readDir: os.ReadDir,
 		projectExists: func(dir string) bool {
@@ -139,10 +142,40 @@ func attachResult(id, stderr string, err error) attachedMsg {
 	return msg
 }
 
-// startInstance launches a detached kandor in dir and returns its instance
-// id plus any lines kandor printed to stderr (warnings, notices).
-func startInstance(exe, dir string) (string, []string, error) {
-	cmd := exec.Command(exe, "-C", dir, "--detach")
+// agentChoices returns the default agent and the selectable agents for a
+// project directory: built-ins plus any configured [agents.<name>] section
+// from the user and project files.
+func agentChoices(dir string) (string, []string, error) {
+	user, err := config.Load(config.Locate(os.Getenv).TOML)
+	if err != nil {
+		return "", nil, err
+	}
+	proj, _, err := config.LoadProject(dir)
+	if err != nil {
+		return "", nil, err
+	}
+	def := "opencode"
+	switch {
+	case os.Getenv("KANDOR_AGENT") != "":
+		def = os.Getenv("KANDOR_AGENT")
+	case proj.DefaultAgent != "":
+		def = proj.DefaultAgent
+	case user.DefaultAgent != "":
+		def = user.DefaultAgent
+	}
+	return def, agent.Known(user.Agents, proj.Agents), nil
+}
+
+// startInstance launches a detached kandor in dir, optionally with a
+// specific agent, and returns its instance id plus any lines kandor printed
+// to stderr (warnings, notices).
+func startInstance(exe, dir, agentName string) (string, []string, error) {
+	args := []string{"-C", dir}
+	if agentName != "" {
+		args = append(args, "--agent", agentName)
+	}
+	args = append(args, "--detach")
+	cmd := exec.Command(exe, args...)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

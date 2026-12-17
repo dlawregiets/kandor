@@ -185,7 +185,9 @@ kandor brain                 # TUI to list, create and attach to instances
 `kandor brain` is a host-side terminal UI: it lists the running instances,
 creates a new one from a directory you pick, and attaches to an instance.
 When the picked directory has no `.kandor.toml`, the brain offers to run
-`kandor --init-project` for it. Detaching from an instance that was attached
+`kandor --init-project` for it, then lets you pick the agent: the resolved
+default, a built-in, or any custom `[agents.<name>]` configured for that
+directory. Detaching from an instance that was attached
 to from the brain returns to the brain instead of the shell. The brain runs
 on the host, never inside a sandbox, and stops with an error when started
 inside one. An instance started with `--detach` always gets a

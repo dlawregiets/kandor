@@ -60,6 +60,9 @@ func (m model) render() string {
 	case screenConfirmCreate:
 		body = m.confirmCreatePanel(panelWidth)
 		keys = keysHint("y", "create .kandor.toml", "n", "skip", "esc", "back")
+	case screenPickAgent:
+		body = m.agentPanel(panelWidth, height)
+		keys = keysHint("↑↓", "move", "enter", "create instance", "esc", "back", "q", "quit")
 	case screenConfirmKill:
 		body = m.confirmKillPanel(panelWidth)
 		keys = keysHint("y", "stop", "n", "cancel")
@@ -165,6 +168,38 @@ func (m model) pickPanel(width, height int) string {
 	}
 	if len(m.pickSubs) == 0 {
 		lines = append(lines, styleDim.Render("  (no subdirectories)"))
+	}
+	return stylePanel.Width(width).Render(strings.Join(lines, "\n"))
+}
+
+func (m model) agentPanel(width, height int) string {
+	inner := max(width-4, 10)
+	lines := []string{
+		styleDim.Render("Directory: ") + styleDir.Render(shortenHome(m.pending)),
+		"",
+	}
+	maxRows := max(height-12, 4)
+	total := 1 + len(m.agentList)
+	start := 0
+	if m.agentSel >= maxRows {
+		start = m.agentSel - maxRows + 1
+	}
+	end := min(start+maxRows, total)
+	for i := start; i < end; i++ {
+		var label, styled string
+		if i == 0 {
+			label = "  Default (" + m.agentDefault + ")"
+			styled = "  " + styleUse.Render("Default") + styleDim.Render(" ("+m.agentDefault+")")
+		} else {
+			name := m.agentList[i-1]
+			label = "  " + name
+			styled = "  " + styleAgent.Render(name)
+		}
+		if i == m.agentSel {
+			lines = append(lines, styleSelected.Width(inner).Render(ansi.Truncate(label, inner, "…")))
+			continue
+		}
+		lines = append(lines, styled)
 	}
 	return stylePanel.Width(width).Render(strings.Join(lines, "\n"))
 }

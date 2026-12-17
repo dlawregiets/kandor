@@ -26,8 +26,8 @@ pausing the sandbox, unless the detach key is 'none' (then Ctrl-z is
 forwarded to the sandbox). 'kandor list' shows the running instances, 'kandor
 attach [ID]' reattaches (the newest instance when ID is omitted), and
 'kandor kill ID' stops it. 'kandor brain' opens a host-side TUI to list,
-create and attach to instances; detaching from an instance attached there
-returns to the brain.
+create (picking the directory and agent) and attach to instances; detaching
+from an instance attached there returns to the brain.
 
 Options:
   -C, --dir DIR           Project directory (default: current directory)
