@@ -17,6 +17,7 @@ import (
 	"github.com/dlawregiets/kandor/internal/attach"
 	"github.com/dlawregiets/kandor/internal/config"
 	"github.com/dlawregiets/kandor/internal/instance"
+	"github.com/dlawregiets/kandor/internal/pty"
 	"github.com/dlawregiets/kandor/internal/sandbox"
 	"github.com/dlawregiets/kandor/internal/serve"
 )
@@ -190,6 +191,103 @@ func TestMainDryRunNeedsNoWritableTmp(t *testing.T) {
 	}
 }
 
+func TestMainUserUnsandboxedRejected(t *testing.T) {
+	configFile(t, "unsandboxed = true\n")
+	code, _, errs := call(t, "--dry-run")
+	if code != 1 || !strings.Contains(errs, "unsandboxed may only be set in a project .kandor.toml") {
+		t.Errorf("code = %d, stderr = %q", code, errs)
+	}
+}
+
+// An unsandboxed project runs the agent with the host environment, needs no
+// bubblewrap, and does not apply the sandbox's command rewrites or refusals.
+func TestMainProjectUnsandboxed(t *testing.T) {
+	configFile(t, "")
+	t.Setenv("KANDOR_BIN", "/usr/bin/true")
+	t.Setenv("KANDOR_TEST_HOST_ONLY", "kept")
+	project, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.WriteFile(config.ProjectPath(project), []byte("unsandboxed = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin, _ := filepath.EvalSymlinks("/usr/bin/true")
+	code, out, errs := call(t, "-C", project, "--dry-run", "--", "--continue")
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, errs)
+	}
+	if !strings.Contains(errs, "kandor: warning: "+config.ProjectPath(project)+" sets unsandboxed") {
+		t.Errorf("no unsandboxed warning in stderr: %q", errs)
+	}
+	if strings.Contains(out, "bwrap") {
+		t.Errorf("unsandboxed dry-run still plans bwrap:\n%s", out)
+	}
+	if strings.Contains(out, "KANDOR_TEST_HOST_ONLY") {
+		t.Errorf("unsandboxed dry-run dumped the host environment:\n%s", out)
+	}
+	if want := bin + " --continue"; !strings.Contains(out, want) {
+		t.Errorf("dry-run is missing %q:\n%s", want, out)
+	}
+	code, out, errs = call(t, "-C", project, "--dry-run", "service")
+	if code != 0 {
+		t.Fatalf("unsandboxed opencode service: code = %d, stderr = %q", code, errs)
+	}
+	if want := bin + " service"; !strings.Contains(out, want) {
+		t.Errorf("dry-run is missing %q:\n%s", want, out)
+	}
+}
+
+// The unsandboxed agent starts in the project directory even when the caller
+// runs kandor from somewhere else.
+func TestMainUnsandboxedWorkingDirectory(t *testing.T) {
+	configFile(t, "")
+	setupInstanceTestEnv(t)
+	project, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.WriteFile(config.ProjectPath(project), []byte("unsandboxed = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	other, _ := filepath.EvalSymlinks(t.TempDir())
+	t.Chdir(other)
+	code, out, errs := call(t, "-C", project, "exec", "--", "/bin/pwd")
+	if code != 0 {
+		t.Fatalf("code = %d, stderr = %q", code, errs)
+	}
+	if got := strings.TrimSpace(out); got != project {
+		t.Errorf("working directory = %q, want %q", got, project)
+	}
+}
+
+// Capturing the id of a detached instance must not take away a terminal
+// stdin from the instance.
+func TestMainDetachedRedirectedStdoutKeepsTerminalStdin(t *testing.T) {
+	configFile(t, "")
+	setupInstanceTestEnv(t)
+	project, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.WriteFile(config.ProjectPath(project), []byte("unsandboxed = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { master.Close(); slave.Close() })
+	var out, errs bytes.Buffer
+	code := run([]string{"-C", project, "--detach", "exec", "--", "/bin/sh", "-c",
+		"if [ -t 0 ]; then echo tty; else echo pipe; fi"}, slave, &out, &errs)
+	if code != 0 {
+		t.Fatalf("detach code = %d, stderr = %q", code, errs.String())
+	}
+	id := strings.TrimSpace(out.String())
+	if id == "" {
+		t.Fatalf("detach printed no id: %q, stderr = %q", out.String(), errs.String())
+	}
+	code, attached, errs2 := call(t, "attach", id)
+	if code != 0 {
+		t.Fatalf("attach code = %d, stderr = %q", code, errs2)
+	}
+	if got := strings.TrimSpace(attached); got != "tty" {
+		t.Errorf("detached child stdin = %q, want tty", got)
+	}
+}
+
 func TestWritableMounts(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	a, b, link := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "link")
@@ -237,7 +335,7 @@ func TestConfirmReadOnlyProject(t *testing.T) {
 
 // bindSource returns the source of the bind that mounts dest.
 func bindSource(out, dest string) (string, bool) {
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		fields := strings.Fields(line)
 		for i := 0; i+2 < len(fields); i++ {
 			if (fields[i] == "--bind" || fields[i] == "--ro-bind") && fields[i+2] == dest {

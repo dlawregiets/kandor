@@ -51,6 +51,20 @@ func initialTerminalSize(stdin io.Reader, stdout io.Writer) (rows, cols uint16, 
 	return rows, cols, true
 }
 
+// stdinTerminal reports whether stdin is an interactive terminal, and its
+// size, for a detached run whose stdout may be redirected.
+func stdinTerminal(stdin io.Reader) (rows, cols uint16, tty bool) {
+	rows, cols = 24, 80
+	in, ok := stdin.(*os.File)
+	if !ok || !pty.IsTerminal(in.Fd()) {
+		return rows, cols, false
+	}
+	if r, c, ok := pty.GetWinsize(in.Fd()); ok {
+		return r, c, true
+	}
+	return rows, cols, true
+}
+
 func resolveInstance(dir, id string) (instance.Info, error) {
 	if id != "" {
 		return instance.Load(dir, id)

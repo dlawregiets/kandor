@@ -61,6 +61,11 @@ before running them on the host.
 
 ### What is not isolated
 
+- **A project that opts out.** A project `.kandor.toml` may set
+  `unsandboxed = true`, which launches the agent directly on the host with
+  no sandbox at all. *kandor* warns about it on every run. Review a borrowed
+  repository's project file before running kandor in it.
+
 - **The kernel.** This is a namespace sandbox, not a virtual machine. Kernel
   bugs, `bwrap` bugs and hardware flaws are outside its scope.
 - **The network.** By default the sandbox shares the host network namespace.

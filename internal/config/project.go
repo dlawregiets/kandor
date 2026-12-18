@@ -48,6 +48,9 @@ func WideningKeys(f *File, agent string) []string {
 	add("mounts.read_write", f.Mounts.ReadWrite)
 	add("env.pass", f.Env.Pass)
 	add("env.set", f.Env.Set)
+	if f.Unsandboxed != nil {
+		add("unsandboxed", *f.Unsandboxed)
+	}
 	if f.Sandbox.Network != nil {
 		add("sandbox.network", *f.Sandbox.Network)
 	}

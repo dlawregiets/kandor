@@ -217,6 +217,24 @@ func TestMergeProjectSectionsRejected(t *testing.T) {
 	}
 }
 
+func TestMergeUnsandboxed(t *testing.T) {
+	if s := merge(t, &File{}, Overrides{}, nil); s.Unsandboxed {
+		t.Error("unsandboxed is on by default")
+	}
+	proj := &File{Unsandboxed: ptr(true)}
+	if s := mergeProj(t, &File{}, proj, Overrides{}, nil); !s.Unsandboxed {
+		t.Error("project unsandboxed was ignored")
+	}
+	if s := mergeProj(t, &File{}, &File{Unsandboxed: ptr(false)}, Overrides{}, nil); s.Unsandboxed {
+		t.Error("project unsandboxed = false was ignored")
+	}
+	user := &File{Unsandboxed: ptr(true)}
+	_, err := Merge(user, &File{}, Overrides{}, "opencode", "/h", "/cwd", env(nil))
+	if err == nil || !strings.Contains(err.Error(), "unsandboxed may only be set in a project .kandor.toml") {
+		t.Errorf("user unsandboxed: err = %v", err)
+	}
+}
+
 func TestMergeSectionAgentLayer(t *testing.T) {
 	user := &File{
 		Mounts: MountLists{ReadOnly: []string{"~/top"}},

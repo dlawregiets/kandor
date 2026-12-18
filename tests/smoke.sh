@@ -88,6 +88,16 @@ secret_out=$(TEST_SECRET=supersecret $kandor --env TEST_SECRET --dry-run 2>/dev/
 check "dry-run redacts secrets" "! grep -q supersecret <<<\"\$secret_out\""
 check "dry-run marks redacted values" "grep -q 'redacted' <<<\"\$secret_out\""
 
+# A project .kandor.toml may opt out of the sandbox; it warns and runs the
+# command on the host.
+mkdir -p "$tmp/unsandboxed"
+printf 'unsandboxed = true\n' > "$tmp/unsandboxed/.kandor.toml"
+unboxed=$($kandor -C "$tmp/unsandboxed" exec -- /bin/cat "$tmp/secret/host-only" 2>"$tmp/unsandboxed.err")
+check "unsandboxed sees host files" "grep -qx 'top secret' <<<\"\$unboxed\""
+check "unsandboxed warns" "grep -q 'warning:.*sets unsandboxed' $tmp/unsandboxed.err"
+PATH=/nonexistent $kandor -C "$tmp/unsandboxed" exec -- /bin/true >/dev/null 2>&1
+check "unsandboxed needs no bwrap" "[[ $? -eq 0 ]]"
+
 proxy_out=$(HTTPS_PROXY=http://user:proxypw@proxy:3128 $kandor --dry-run 2>/dev/null)
 check "dry-run redacts credentials in URLs" "! grep -q proxypw <<<\"\$proxy_out\""
 

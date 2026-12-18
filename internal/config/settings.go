@@ -56,6 +56,10 @@ type Settings struct {
 	Profile  string
 	Seed     bool
 
+	// Unsandboxed runs the agent on the host without the sandbox.  Only a
+	// project file can set it.
+	Unsandboxed bool
+
 	AgentBinary string
 	// Agent is the merged [agents.<name>] section across all file layers
 	// for the agent being run: Binary is last-wins, lists concatenate.

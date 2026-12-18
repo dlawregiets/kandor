@@ -126,6 +126,7 @@ var labels = map[string]classifier{
 	"sections.*.paths.cache":      stringList,
 	"include":                     stringList,
 	"default_agent":               text(Neutral),
+	"unsandboxed":                 boolean(Widens, Neutral),
 }
 
 // Classify returns the effect of setting key to value.  Agent keys use the

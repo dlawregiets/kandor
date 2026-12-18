@@ -24,6 +24,8 @@ const initProjectTemplate = `# Project configuration for kandor. It layers proje
 
 # default_agent = "opencode"  # override the user configuration's agent here
 
+# unsandboxed = true  # run the agent directly on the host, without the sandbox
+
 include = [%s]
 `
 

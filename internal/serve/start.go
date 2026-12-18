@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,6 +26,7 @@ type Request struct {
 	Argv      []string `json:"argv"`
 	Env       []string `json:"env"`
 	Project   string   `json:"project"`
+	Dir       string   `json:"dir,omitempty"`
 	Agent     string   `json:"agent"`
 	DetachKey string   `json:"detach_key,omitempty"`
 	// StdinEOF closes a non-interactive instance's stdin pipe right after it
@@ -49,14 +51,19 @@ type Response struct {
 }
 
 // openSupervisorLog returns the file that receives the detached supervisor's
-// stderr, falling back to /dev/null when no log path is configured.
+// stderr, falling back to /dev/null only when no log path is configured.
 func openSupervisorLog(path string) (*os.File, error) {
-	if path != "" && os.MkdirAll(filepath.Dir(path), 0o700) == nil {
-		if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
-			return f, nil
-		}
+	if path == "" {
+		return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	}
-	return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, fmt.Errorf("cannot create the supervisor log directory: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("cannot open the supervisor log: %w", err)
+	}
+	return f, nil
 }
 
 func withoutTitle(env []string) []string {
