@@ -110,7 +110,7 @@ func TestAttachDecodedDoublePrefixForwardsLiteral(t *testing.T) {
 	}
 	select {
 	case in := <-got:
-		want := "\x1b[98;5u" + "d"
+		want := "\x02" + "d"
 		if in != want {
 			t.Errorf("instance received %q, want %q", in, want)
 		}

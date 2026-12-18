@@ -24,6 +24,11 @@ func startSupervisor(t *testing.T, argv []string, tty bool) (*supervisor, chan i
 
 func startSupervisorReq(t *testing.T, req Request) (*supervisor, chan int) {
 	t.Helper()
+	return startSupervisorSetup(t, req, nil)
+}
+
+func startSupervisorSetup(t *testing.T, req Request, setup func(*supervisor)) (*supervisor, chan int) {
+	t.Helper()
 	if req.Project == "" {
 		req.Project = t.TempDir()
 	}
@@ -36,6 +41,9 @@ func startSupervisorReq(t *testing.T, req Request) (*supervisor, chan int) {
 	s, err := launch(req)
 	if err != nil {
 		t.Fatalf("launch: %v", err)
+	}
+	if setup != nil {
+		setup(s)
 	}
 	done := make(chan int, 1)
 	finished := make(chan struct{})
@@ -159,7 +167,11 @@ func TestBroadcastDetachesSlowClient(t *testing.T) {
 	clientConn, peer := net.Pipe()
 	defer func() { _ = clientConn.Close() }()
 	defer func() { _ = peer.Close() }()
-	c := &client{conn: clientConn, out: make(chan outFrame)}
+	c := &client{
+		conn:    clientConn,
+		pending: []outFrame{{instance.FrameOutput, []byte("stale")}},
+		out:     make(chan outFrame),
+	}
 	s := &supervisor{
 		clients:  map[*client]struct{}{c: {}},
 		retiring: map[*client]struct{}{},
@@ -753,5 +765,71 @@ func TestSupervisorFinishedReplaySlowReader(t *testing.T) {
 			waitExit(t, done, 0)
 			return
 		}
+	}
+}
+
+// The finished-replay wait is bounded: a stalled client does not pin the
+// supervisor beyond replayTimeout.
+func TestSupervisorBoundsFinishedReplayWait(t *testing.T) {
+	s, done := startSupervisorSetup(t, Request{
+		Argv: []string{"/bin/sh", "-c", "head -c 524288 /dev/zero | tr '\\0' a"},
+		Tty:  false,
+	}, func(s *supervisor) {
+		s.replayWait = 150 * time.Millisecond
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.mu.Lock()
+		finished := s.finished
+		s.mu.Unlock()
+		if finished {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("supervisor did not finish")
+		}
+		runtime.Gosched()
+	}
+	conn, _, reply := attachReply(t, s)
+	t.Cleanup(func() { _ = conn.Close() })
+	if !reply.OK {
+		t.Fatalf("attach refused: %s", reply.Error)
+	}
+	// Do not read the replay; the bounded handler wait must still end soon.
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("supervisor stayed pinned by a slow finished replay")
+	}
+}
+
+// Once shutdown hits its writer budget, queued output is skipped so the
+// client still gets the exit frame instead of a truncated stream.
+func TestSupervisorSkipsBacklogForExitFrame(t *testing.T) {
+	clientConn, peer := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+	defer func() { _ = peer.Close() }()
+	c := &client{
+		conn: clientConn,
+		pending: []outFrame{
+			{instance.FrameOutput, []byte("one")},
+			{instance.FrameOutput, []byte("two")},
+		},
+		exit: []byte(`{"code":0}`),
+	}
+	s := &supervisor{
+		clients:  map[*client]struct{}{c: {}},
+		retiring: map[*client]struct{}{},
+	}
+	s.skipOutput = true
+	s.writers.Add(1)
+	go s.writeLoop(c)
+	_ = peer.SetReadDeadline(time.Now().Add(5 * time.Second))
+	typ, payload, err := instance.ReadFrame(peer)
+	if err != nil {
+		t.Fatalf("read frame: %v", err)
+	}
+	if typ != instance.FrameExit || string(payload) != `{"code":0}` {
+		t.Errorf("frame = %q %q, want exit frame skipping output backlog", typ, payload)
 	}
 }

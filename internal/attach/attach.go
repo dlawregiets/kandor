@@ -223,7 +223,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 								if prefix {
 									// A second prefix byte is a literal prefix,
 									// as in the raw-byte path.
-									pending = append(pending, ev.raw...)
+									pending = append(pending, ev.ctrl)
 									prefix = false
 								} else {
 									if !flush() {

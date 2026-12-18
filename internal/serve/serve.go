@@ -28,6 +28,7 @@ const (
 	graceAfterExit  = 2 * time.Second
 	killTimeout     = 5 * time.Second
 	flushTimeout    = 2 * time.Second
+	replayTimeout   = 10 * time.Second
 )
 
 type outFrame struct {
@@ -65,9 +66,13 @@ type supervisor struct {
 	clients map[*client]struct{}
 	// retiring contains clients whose output queue overflowed.  Their writer
 	// sends a detach frame and then closes the connection.
-	retiring   map[*client]struct{}
-	scrollback []byte
-	exit       *instance.Exit
+	retiring map[*client]struct{}
+	// replaying tracks handlers writing finished-instance scrollback.
+	replaying   map[net.Conn]struct{}
+	stopReplays bool
+	skipOutput  bool
+	scrollback  []byte
+	exit        *instance.Exit
 
 	// stdin is the write end of a non-interactive instance's stdin pipe
 	// (nil for an interactive one, which reads its pseudo-terminal); closing
@@ -80,6 +85,9 @@ type supervisor struct {
 	writers  sync.WaitGroup
 	handlers sync.WaitGroup
 	acceptCh chan struct{}
+	// replayWait bounds how long shutdown waits for replaying handlers and
+	// client writers before closing their connections.
+	replayWait time.Duration
 }
 
 func readControlLine(br *bufio.Reader) ([]byte, error) {
@@ -210,6 +218,8 @@ func launch(req Request) (_ *supervisor, err error) {
 		acceptCh:   make(chan struct{}),
 		clients:    map[*client]struct{}{},
 		retiring:   map[*client]struct{}{},
+		replaying:  map[net.Conn]struct{}{},
+		replayWait: replayTimeout,
 		sigs:       make(chan os.Signal, 1),
 		stdin:      writeStdin,
 		emptyLine:  true,
@@ -387,19 +397,35 @@ func replayFrames(data []byte) []outFrame {
 func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Control) {
 	s.mu.Lock()
 	if s.finished {
+		if s.stopReplays {
+			s.mu.Unlock()
+			conn.Close()
+			return
+		}
+		s.replaying[conn] = struct{}{}
 		exit := *s.exit
 		snapshot := append([]byte(nil), s.scrollback...)
+		wait := s.replayWait
 		s.markAttachedLocked()
 		s.mu.Unlock()
-		// A client that stops reading must not block the supervisor forever;
-		// each replay frame gets its own deadline so a slow reader can still
-		// receive the whole scrollback and exit status.
+		defer func() {
+			s.mu.Lock()
+			delete(s.replaying, conn)
+			s.mu.Unlock()
+		}()
+		// A client that stops reading must not block the supervisor forever.
+		// Each frame has its own deadline, and the whole replay is bounded;
+		// when the budget runs out, skip the tail and still send FrameExit.
 		_ = conn.SetWriteDeadline(time.Now().Add(flushTimeout))
 		if replyLine(conn, instance.Reply{OK: true}) != nil {
 			conn.Close()
 			return
 		}
+		deadline := time.Now().Add(wait)
 		for _, f := range replayFrames(snapshot) {
+			if time.Now().After(deadline) {
+				break
+			}
 			if writeClientFrame(conn, f.typ, f.payload) != nil {
 				conn.Close()
 				return
@@ -570,30 +596,74 @@ func writeClientFrame(conn net.Conn, typ byte, payload []byte) error {
 	return instance.WriteFrame(conn, typ, payload)
 }
 
-func (s *supervisor) writeLoop(c *client) {
-	defer s.writers.Done()
-	for _, f := range c.pending {
-		if writeClientFrame(c.conn, f.typ, f.payload) != nil {
-			s.removeClient(c)
-			return
-		}
-	}
-	for f := range c.out {
-		if writeClientFrame(c.conn, f.typ, f.payload) != nil {
-			s.removeClient(c)
-			return
-		}
-	}
-	if c.exit != nil {
-		_ = writeClientFrame(c.conn, instance.FrameExit, c.exit)
-	} else if c.detach != nil {
-		_ = writeClientFrame(c.conn, instance.FrameDetach, c.detach)
-	}
+func (s *supervisor) finishClient(c *client) {
 	_ = c.conn.Close()
 	s.mu.Lock()
 	delete(s.clients, c)
 	delete(s.retiring, c)
 	s.mu.Unlock()
+}
+
+// sendRetiredDetach writes the detach frame to a retiring client, dropping
+// any queued output so a slow reader sees why it detached.
+func (s *supervisor) sendRetiredDetach(c *client) bool {
+	s.mu.Lock()
+	msg := append([]byte(nil), c.detach...)
+	s.mu.Unlock()
+	if msg == nil {
+		return false
+	}
+	_ = writeClientFrame(c.conn, instance.FrameDetach, msg)
+	s.finishClient(c)
+	return true
+}
+
+func (s *supervisor) shouldSkipOutput() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.skipOutput
+}
+
+func (s *supervisor) writeLoop(c *client) {
+	defer s.writers.Done()
+	if s.sendRetiredDetach(c) {
+		return
+	}
+	skip := false
+	for _, f := range c.pending {
+		if s.sendRetiredDetach(c) {
+			return
+		}
+		if s.shouldSkipOutput() {
+			skip = true
+			break
+		}
+		if writeClientFrame(c.conn, f.typ, f.payload) != nil {
+			s.removeClient(c)
+			return
+		}
+	}
+	if !skip {
+		for f := range c.out {
+			if s.sendRetiredDetach(c) {
+				return
+			}
+			if s.shouldSkipOutput() {
+				break
+			}
+			if writeClientFrame(c.conn, f.typ, f.payload) != nil {
+				s.removeClient(c)
+				return
+			}
+		}
+	}
+	if s.sendRetiredDetach(c) {
+		return
+	}
+	if c.exit != nil {
+		_ = writeClientFrame(c.conn, instance.FrameExit, c.exit)
+	}
+	s.finishClient(c)
 }
 
 func (s *supervisor) removeClient(c *client) {
@@ -608,7 +678,8 @@ func (s *supervisor) removeClient(c *client) {
 }
 
 // retireClientLocked moves a slow client out of the active set.  Its writer
-// drains the queued frames, sends FrameDetach, and closes the connection.
+// sends FrameDetach immediately, dropping queued output, and closes the
+// connection.
 func (s *supervisor) retireClientLocked(c *client) {
 	s.detachClientLocked(c, "output queue full")
 }
@@ -685,7 +756,7 @@ func exitCode(err error) int {
 	return 1
 }
 
-func waitFor(wg *sync.WaitGroup, d time.Duration) {
+func waitFor(wg *sync.WaitGroup, d time.Duration) bool {
 	done := make(chan struct{})
 	go func() {
 		wg.Wait()
@@ -693,7 +764,9 @@ func waitFor(wg *sync.WaitGroup, d time.Duration) {
 	}()
 	select {
 	case <-done:
+		return true
 	case <-time.After(d):
+		return false
 	}
 }
 
@@ -816,18 +889,39 @@ func (s *supervisor) run() int {
 	<-s.acceptCh
 	instance.Remove(s.req.InstanceDir, s.id)
 	os.Remove(s.sock)
-	waitFor(&s.writers, flushTimeout)
-	// A client that stopped reading may still be blocked in WriteFrame.
-	// Closing its connection unblocks the writer instead of leaking it.
+	close(s.finishedCh)
+	s.mu.Lock()
+	wait := s.replayWait
+	s.mu.Unlock()
+	// A slow reader gets the replay wait to drain its writer. If it is still
+	// going, skip the remaining output and send the exit/detach frame; only
+	// close the connection if that also cannot complete.
+	if !waitFor(&s.writers, wait) {
+		s.mu.Lock()
+		s.skipOutput = true
+		s.mu.Unlock()
+		_ = waitFor(&s.writers, 2*flushTimeout)
+	}
 	for _, c := range clients {
 		_ = c.conn.Close()
 	}
 	for _, c := range retiring {
 		_ = c.conn.Close()
 	}
-	close(s.finishedCh)
-	// Wait for handlers that are still replaying scrollback to a finished
-	// instance; timing out here truncates their replay and drops the exit code.
+	_ = waitFor(&s.writers, flushTimeout)
+	// Give a slow but steady finished-instance replay time to complete, then
+	// close what remains so a stalled replay cannot pin the supervisor.
+	_ = waitFor(&s.handlers, wait)
+	s.mu.Lock()
+	s.stopReplays = true
+	replays := make([]net.Conn, 0, len(s.replaying))
+	for conn := range s.replaying {
+		replays = append(replays, conn)
+	}
+	s.mu.Unlock()
+	for _, conn := range replays {
+		_ = conn.Close()
+	}
 	s.handlers.Wait()
 	s.deliverEOF()
 	s.master.Close()

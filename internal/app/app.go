@@ -494,9 +494,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	code, err := attach.Run(resp.Socket, detachPrefix, stdin, stdout, stderr)
 	if err != nil {
-		return o.fail(attachFailure(instDir, resp.ID, err))
+		return o.fail(stopAfterAttachFailure(instDir, resp, err))
 	}
 	return code
+}
+
+// stopAfterAttachFailure stops a just-started instance when the initial
+// attach fails, so a failed launch does not leave it running unseen.
+func stopAfterAttachFailure(instDir string, resp serve.Response, err error) error {
+	if kerr := attach.Kill(resp.Socket); kerr == nil {
+		return fmt.Errorf("cannot attach to instance %s: %w", resp.ID, err)
+	}
+	return attachFailure(instDir, resp.ID, err)
 }
 
 // attachFailure reports a failed initial attach.  The instance may still be
