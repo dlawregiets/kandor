@@ -186,6 +186,47 @@ func TestAttachSuspendDisabledByEnv(t *testing.T) {
 	}
 }
 
+// A redirected stdout must not turn off terminal handling on stdin: the
+// detach key still works with `kandor attach ID > log`.
+func TestAttachDetachKeyWithRedirectedStdout(t *testing.T) {
+	sock, done := startFake(t, func(conn net.Conn, _ instance.Control) {
+		_, _ = conn.Write([]byte("{\"ok\":true}\n"))
+		br := bufio.NewReader(conn)
+		for {
+			if _, _, err := instance.ReadFrame(br); err != nil {
+				return
+			}
+		}
+	})
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { master.Close(); slave.Close() })
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_, _ = master.Write([]byte{0x02, 'd'}) // the default detach key
+	}()
+	var out, errs bytes.Buffer
+	doneRun := make(chan error, 1)
+	go func() {
+		_, err := Run(sock, DefaultPrefix, slave, &out, &errs)
+		doneRun <- err
+	}()
+	select {
+	case err := <-doneRun:
+		if err != nil {
+			t.Fatalf("Run = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the detach key did not detach with a redirected stdout")
+	}
+	<-done
+	if !strings.Contains(errs.String(), "detached") {
+		t.Errorf("stderr = %q, want the detach notice", errs.String())
+	}
+}
+
 func TestAttachDetachFrame(t *testing.T) {
 	sock, done := startFake(t, func(conn net.Conn, _ instance.Control) {
 		_, _ = conn.Write([]byte("{\"ok\":true}\n"))

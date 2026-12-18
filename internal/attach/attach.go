@@ -54,16 +54,17 @@ func ParsePrefix(s string) (byte, error) {
 // disables the detach key. It returns the instance's exit code, or 0 after a
 // detach.
 func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (int, error) {
+	// Only stdin decides whether the terminal must be handled: raw mode, the
+	// detach prefix and Ctrl-z all act on it. A redirected stdout such as
+	// `kandor attach ID > log` must not turn them off.
 	interactive := false
 	var inFd uintptr
 	rows, cols := uint16(0), uint16(0)
 	if f, ok := in.(*os.File); ok && pty.IsTerminal(f.Fd()) {
-		if outf, ok := out.(*os.File); ok && pty.IsTerminal(outf.Fd()) {
-			interactive = true
-			inFd = f.Fd()
-			if r, c, ok := pty.GetWinsize(inFd); ok {
-				rows, cols = r, c
-			}
+		interactive = true
+		inFd = f.Fd()
+		if r, c, ok := pty.GetWinsize(inFd); ok {
+			rows, cols = r, c
 		}
 	}
 
