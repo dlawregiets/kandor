@@ -166,19 +166,24 @@ func agentChoices(dir string) (string, []string, error) {
 	return def, agent.Known(user.Agents, proj.Agents), nil
 }
 
-// startInstance launches a detached kandor in dir, optionally with a
-// specific agent, and returns its instance id plus any lines kandor printed
-// to stderr (warnings, notices).
-func startInstance(exe, dir, agentName string) (string, []string, error) {
+// instanceCommand builds the `kandor -C DIR [--agent NAME] --detach` launch of
+// a new instance.  Stdin stays nil, which gives the child /dev/null: the
+// brain's terminal belongs to the TUI, and launchInstance gives a --detach
+// instance its own pseudo-terminal anyway.
+func instanceCommand(exe, dir, agentName string) *exec.Cmd {
 	args := []string{"-C", dir}
 	if agentName != "" {
 		args = append(args, "--agent", agentName)
 	}
 	args = append(args, "--detach")
-	// Stdin stays nil (the child gets /dev/null): the brain's terminal belongs
-	// to the TUI, and launchInstance gives a --detach instance its own
-	// pseudo-terminal anyway.
-	cmd := exec.Command(exe, args...)
+	return exec.Command(exe, args...)
+}
+
+// startInstance launches a detached kandor in dir, optionally with a
+// specific agent, and returns its instance id plus any lines kandor printed
+// to stderr (warnings, notices).
+func startInstance(exe, dir, agentName string) (string, []string, error) {
+	cmd := instanceCommand(exe, dir, agentName)
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {

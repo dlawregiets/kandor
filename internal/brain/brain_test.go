@@ -175,12 +175,27 @@ func TestPickerClearsStaleReadFailure(t *testing.T) {
 
 // The brain pins the arguments of the instance it starts: kandor infers the
 // rest (interactivity, pseudo-terminal) from --detach.
+// The launch must not hand the brain's terminal to the child: bubbletea reads
+// that fd too.
+func TestInstanceCommandLeavesStdinNil(t *testing.T) {
+	if cmd := instanceCommand("kandor", "/tmp/proj", "aider"); cmd.Stdin != nil {
+		t.Errorf("the child inherited stdin %T", cmd.Stdin)
+	}
+	if got := instanceCommand("kandor", "/tmp/proj", "").Args; len(got) != 4 || got[3] != "--detach" {
+		t.Errorf("args = %v", got)
+	}
+}
+
 func TestStartInstancePassesAgentArgs(t *testing.T) {
 	for _, c := range []struct{ agentName, want string }{
-		{"aider", "-C /tmp/proj --agent aider --detach"},
-		{"", "-C /tmp/proj --detach"},
+		{"aider", "/dev/null notty -C /tmp/proj --agent aider --detach"},
+		{"", "/dev/null notty -C /tmp/proj --detach"},
 	} {
-		script := stubExe(t, "fake-kandor", `printf '%s\n' "$*"`+"\n")
+		// The child must not inherit the brain's terminal: bubbletea reads it
+		// too, and the instance gets its own pseudo-terminal anyway, so stdin
+		// stays nil and the child gets /dev/null.
+		script := stubExe(t, "fake-kandor",
+			`printf '%s ' "$(readlink /proc/self/fd/0)"; if [ -t 0 ]; then printf 'tty'; else printf 'notty'; fi; printf ' %s\n' "$*"`+"\n")
 		id, _, err := startInstance(script, "/tmp/proj", c.agentName)
 		if err != nil {
 			t.Fatalf("startInstance(%q): %v", c.agentName, err)

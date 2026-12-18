@@ -87,17 +87,30 @@ func TestDetachPrefix(t *testing.T) {
 	}
 }
 
-func TestInitialTerminalSizeRequiresStdoutTerminal(t *testing.T) {
+func TestTerminalSize(t *testing.T) {
 	master, slave, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer master.Close()
 	defer slave.Close()
-	if _, _, tty := initialTerminalSize(slave, &bytes.Buffer{}); tty {
-		t.Error("piped stdout reported interactive")
+	if err := pty.SetWinsize(slave.Fd(), 30, 100); err != nil {
+		t.Fatal(err)
 	}
-	if _, _, tty := initialTerminalSize(slave, slave); !tty {
+	// A redirected stdout must not make the instance non-interactive: the
+	// attach client raw-modes this terminal, so the child has to echo.
+	rows, cols, tty := terminalSize(slave, &bytes.Buffer{})
+	if !tty {
+		t.Error("a terminal on stdin with a redirected stdout reported non-interactive")
+	}
+	// Without a terminal on stdout the size comes from stdin.
+	if rows != 30 || cols != 100 {
+		t.Errorf("size = %dx%d, want 30x100 from stdin", rows, cols)
+	}
+	if _, _, tty := terminalSize(strings.NewReader(""), slave); tty {
+		t.Error("piped stdin reported interactive")
+	}
+	if _, _, tty := terminalSize(slave, slave); !tty {
 		t.Error("terminal stdout not reported interactive")
 	}
 }
