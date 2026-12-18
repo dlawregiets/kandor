@@ -19,6 +19,7 @@ import (
 	"github.com/dlawregiets/kandor/internal/cli"
 	"github.com/dlawregiets/kandor/internal/config"
 	"github.com/dlawregiets/kandor/internal/effects"
+	"github.com/dlawregiets/kandor/internal/instance"
 	"github.com/dlawregiets/kandor/internal/paths"
 	"github.com/dlawregiets/kandor/internal/profile"
 	runner "github.com/dlawregiets/kandor/internal/run"
@@ -487,9 +488,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	code, err := attach.Run(resp.Socket, detachPrefix, stdin, stdout, stderr)
 	if err != nil {
-		return o.fail(err)
+		return o.fail(attachFailure(instDir, resp.ID, err))
 	}
 	return code
+}
+
+// attachFailure reports a failed initial attach.  The instance may still be
+// running, so the error names its id and how to stop it.
+func attachFailure(instDir, id string, err error) error {
+	if _, lerr := instance.Load(instDir, id); lerr != nil {
+		return fmt.Errorf("cannot attach to instance %s: %w", id, err)
+	}
+	return fmt.Errorf("cannot attach to instance %s (still running, use 'kandor kill %s'): %w", id, id, err)
 }
 
 // confirmReadOnlyProject warns and asks before starting when the planned

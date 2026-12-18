@@ -63,6 +63,12 @@ type supervisor struct {
 	scrollback []byte
 	exit       *instance.Exit
 
+	// stdin is the write end of a non-interactive instance's stdin pipe
+	// (nil for an interactive one, which reads its pseudo-terminal); closing
+	// it delivers EOF, once.
+	stdin   *os.File
+	stdinMu sync.Once
+
 	writers  sync.WaitGroup
 	handlers sync.WaitGroup
 	acceptCh chan struct{}
@@ -163,6 +169,21 @@ func launch(req Request) (_ *supervisor, err error) {
 		slave.Close()
 		return nil, err
 	}
+	// A non-interactive instance reads stdin from a pipe, so a piped EOF can
+	// be delivered by closing the write end (see deliverEOF); an interactive
+	// one reads the instance's own pseudo-terminal.
+	var stdin, writeStdin *os.File
+	if req.Tty {
+		stdin = slave
+	} else {
+		r, w, perr := os.Pipe()
+		if perr != nil {
+			slave.Close()
+			return nil, perr
+		}
+		stdin, writeStdin = r, w
+		cleanup = append(cleanup, func() { r.Close() })
+	}
 
 	s := &supervisor{
 		req:        req,
@@ -176,6 +197,7 @@ func launch(req Request) (_ *supervisor, err error) {
 		acceptCh:   make(chan struct{}),
 		clients:    map[*client]struct{}{},
 		sigs:       make(chan os.Signal, 1),
+		stdin:      writeStdin,
 	}
 
 	info := instance.Info{
@@ -201,8 +223,14 @@ func launch(req Request) (_ *supervisor, err error) {
 
 	child := exec.Command(req.Argv[0], req.Argv[1:]...)
 	child.Env = req.Env
-	child.Stdin, child.Stdout, child.Stderr = slave, slave, slave
-	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	child.Stdin, child.Stdout, child.Stderr = stdin, slave, slave
+	// The controlling terminal is the child's slave: stdin (fd 0) when that
+	// is the slave, stdout (fd 1) when stdin is the non-interactive pipe.
+	ctty := 1
+	if req.Tty {
+		ctty = 0
+	}
+	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: ctty}
 	if err := child.Start(); err != nil {
 		slave.Close()
 		return nil, fmt.Errorf("cannot start the sandbox: %w", err)
@@ -347,9 +375,16 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 		}
 		switch typ {
 		case instance.FrameInput:
-			if len(payload) > 0 {
+			if len(payload) == 0 {
+				continue
+			}
+			if s.stdin != nil {
+				writeAll(s.stdin, payload)
+			} else {
 				writeAll(s.master, payload)
 			}
+		case instance.FrameEOF:
+			s.deliverEOF()
 		case instance.FrameResize:
 			if rows, cols, ok := instance.DecodeResize(payload); ok {
 				applyWinsize(s.master, rows, cols)
@@ -374,6 +409,17 @@ func applyWinsize(master *os.File, rows, cols uint16) {
 	if ok && oldRows == rows && oldCols == cols {
 		_ = pty.SignalForeground(master.Fd(), syscall.SIGWINCH)
 	}
+}
+
+// deliverEOF closes the child's stdin pipe, so a piped command such as
+// `cat` sees EOF and exits. It runs once: a later attach's EOF is a no-op.
+func (s *supervisor) deliverEOF() {
+	if s.stdin == nil {
+		return
+	}
+	s.stdinMu.Do(func() {
+		_ = s.stdin.Close()
+	})
 }
 
 func writeAll(f *os.File, p []byte) {
@@ -548,15 +594,19 @@ func (s *supervisor) run() int {
 	}
 	s.mu.Unlock()
 
-	select {
-	case <-s.attachedCh:
-	default:
-		// The instance may exit before the launching client connects; keep
-		// the socket and scrollback alive briefly for it.
+	// The instance may exit before the launching client connects; keep the
+	// socket and scrollback alive briefly for it. A shutdown (kill or a
+	// supervisor signal) has already consumed the token and nobody is
+	// arriving to attach, so it must not wait.
+	if !shuttingDown {
 		select {
 		case <-s.attachedCh:
-		case <-s.shutdown:
-		case <-time.After(graceAfterExit):
+		default:
+			select {
+			case <-s.attachedCh:
+			case <-s.shutdown:
+			case <-time.After(graceAfterExit):
+			}
 		}
 	}
 
@@ -573,6 +623,7 @@ func (s *supervisor) run() int {
 	waitFor(&s.writers, flushTimeout)
 	close(s.finishedCh)
 	waitFor(&s.handlers, flushTimeout)
+	s.deliverEOF()
 	s.master.Close()
 	return 0
 }

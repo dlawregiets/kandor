@@ -32,6 +32,7 @@ type Info struct {
 const (
 	FrameOutput = 'o' // instance -> client: terminal output
 	FrameInput  = 'i' // client -> instance: terminal input
+	FrameEOF    = 'e' // client -> instance: stdin hit EOF, deliver it to the child
 	FrameResize = 'r' // client -> instance: 2x uint16 rows, cols
 	FrameExit   = 'x' // instance -> client: JSON Exit
 )

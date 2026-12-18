@@ -297,6 +297,12 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 				}
 			}
 			if rerr != nil {
+				// A piped stdin ends before the instance does: deliver the
+				// EOF to the child and keep reading the instance's output.
+				// A terminal never reaches this path (it reads until exit).
+				if !interactive {
+					_ = send(instance.FrameEOF, nil)
+				}
 				return
 			}
 		}

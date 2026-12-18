@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/instance"
 	"github.com/dlawregiets/kandor/internal/sandbox"
 )
 
@@ -530,5 +532,24 @@ func TestMainDryRunExec(t *testing.T) {
 			t.Errorf("exec run mentions opencode:\n%s", out)
 			break
 		}
+	}
+}
+
+func TestAttachFailureNamesRunningInstance(t *testing.T) {
+	dir := t.TempDir()
+	if err := instance.Save(dir, instance.Info{
+		ID: "abc123", PID: os.Getpid(), Project: dir, Agent: "pi",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := attachFailure(dir, "abc123", errors.New("broken pipe"))
+	for _, want := range []string{"abc123", "still running", "kandor kill abc123", "broken pipe"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error is missing %q: %v", want, err)
+		}
+	}
+	err = attachFailure(dir, "dead99", errors.New("connection closed"))
+	if !strings.Contains(err.Error(), "dead99") || strings.Contains(err.Error(), "still running") {
+		t.Errorf("a dead instance was reported as running: %v", err)
 	}
 }
