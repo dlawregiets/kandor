@@ -386,6 +386,8 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 		snapshot := append([]byte(nil), s.scrollback...)
 		s.markAttachedLocked()
 		s.mu.Unlock()
+		// A client that stops reading must not block the supervisor forever.
+		_ = conn.SetWriteDeadline(time.Now().Add(flushTimeout))
 		if replyLine(conn, instance.Reply{OK: true}) != nil {
 			conn.Close()
 			return
@@ -501,7 +503,11 @@ func (s *supervisor) deliverEOF() {
 	})
 }
 
+// writeAll writes input to the child with a deadline so a full pty or pipe
+// cannot wedge the attach handler and hide a client disconnect.
 func writeAll(f *os.File, p []byte) {
+	_ = f.SetWriteDeadline(time.Now().Add(flushTimeout))
+	defer func() { _ = f.SetWriteDeadline(time.Time{}) }()
 	for len(p) > 0 {
 		n, err := f.Write(p)
 		if err != nil || n == 0 {
@@ -717,7 +723,13 @@ func (s *supervisor) run() int {
 	}
 	snapshot := append([]byte(nil), s.scrollback...)
 	s.mu.Unlock()
-	if code != 0 && !shuttingDown {
+	attached := false
+	select {
+	case <-s.attachedCh:
+		attached = true
+	default:
+	}
+	if code != 0 && !shuttingDown && !attached {
 		logExit(s.req.LogPath, s.id, code, snapshot)
 	}
 

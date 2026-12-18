@@ -479,3 +479,93 @@ func TestSupervisorLogsUnexpectedExit(t *testing.T) {
 		t.Errorf("log = %q, want code and child output", data)
 	}
 }
+
+// A full pty input queue must not leave the handler stuck in Write and keep a
+// disconnected client registered forever.
+func TestSupervisorInputBackpressureReleasesClient(t *testing.T) {
+	s, done := startSupervisor(t, []string{"/bin/sleep", "30"}, true)
+	conn, _ := attachTo(t, s)
+	if err := instance.WriteFrame(conn, instance.FrameInput, make([]byte, 64*1024)); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	_ = conn.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		remaining := len(s.clients)
+		s.mu.Unlock()
+		if remaining == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("disconnected client stayed attached while pty input was full")
+		}
+		runtime.Gosched()
+	}
+	second, _, reply := attachReply(t, s)
+	_ = second.Close()
+	if !reply.OK {
+		t.Errorf("reattach reply = %+v, want OK", reply)
+	}
+	killInstance(t, s)
+	waitExit(t, done, 0)
+}
+
+// A client that attaches to a finished instance and stops reading must not
+// keep the supervisor alive forever.
+func TestSupervisorFinishedReplayHasWriteDeadline(t *testing.T) {
+	s, done := startSupervisor(t, []string{"/bin/sh", "-c", "head -c 300000 /dev/zero | tr '\\0' a"}, false)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.mu.Lock()
+		finished := s.finished
+		s.mu.Unlock()
+		if finished {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("supervisor did not finish")
+		}
+		runtime.Gosched()
+	}
+	conn, err := net.Dial("unix", s.sock)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.Close()
+	ctl := append(mustJSON(t, instance.Control{Cmd: "attach", Rows: 24, Cols: 80}), '\n')
+	if _, err := conn.Write(ctl); err != nil {
+		t.Fatalf("write control: %v", err)
+	}
+	// Do not read the replay: the deadline must close the handler.
+	select {
+	case <-done:
+	case <-time.After(6 * time.Second):
+		t.Fatal("supervisor wedged replaying scrollback to a non-reading client")
+	}
+}
+
+// An exit the user watched through an attached client must not copy terminal
+// output into the log file.
+func TestSupervisorDoesNotLogAttachedFailure(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "instances.log")
+	s, done := startSupervisorReq(t, Request{
+		Argv:    []string{"/bin/sh", "-c", "read x; printf secret >&2; exit 7"},
+		LogPath: logPath,
+	})
+	conn, br := attachTo(t, s)
+	if err := instance.WriteFrame(conn, instance.FrameInput, []byte("go\n")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	if err := instance.WriteFrame(conn, instance.FrameEOF, nil); err != nil {
+		t.Fatalf("write eof: %v", err)
+	}
+	_, ex := readUntilExit(t, br)
+	if ex.Code != 7 {
+		t.Errorf("exit code = %d, want 7", ex.Code)
+	}
+	waitExit(t, done, 0)
+	if data, err := os.ReadFile(logPath); err == nil && strings.Contains(string(data), "secret") {
+		t.Errorf("log contains attached output: %q", data)
+	}
+}

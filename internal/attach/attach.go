@@ -15,7 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
-	"time"
 
 	"github.com/dlawregiets/kandor/internal/instance"
 	"github.com/dlawregiets/kandor/internal/pty"
@@ -432,7 +431,6 @@ func Kill(socket string) error {
 	if _, err := conn.Write(append(ctl, '\n')); err != nil {
 		return err
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(15 * time.Second))
 	line, err := bufio.NewReader(conn).ReadBytes('\n')
 	if err != nil {
 		return fmt.Errorf("instance did not confirm the stop: %w", err)

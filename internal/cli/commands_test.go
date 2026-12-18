@@ -51,6 +51,19 @@ func TestParseInstanceCommands(t *testing.T) {
 	if r.Command != "" || len(r.AgentArgs) != 2 {
 		t.Errorf("run list = %+v", r)
 	}
+	for _, args := range [][]string{{"attach", "--help"}, {"kill", "-h"}} {
+		if r := parse(t, args...); !r.Help {
+			t.Errorf("%v did not set Help", args)
+		}
+	}
+	for _, args := range [][]string{{"attach", "-d"}, {"kill", "--bogus"}} {
+		if _, err := Parse(args, isSub); err == nil {
+			t.Errorf("%v accepted an option as instance id", args)
+		}
+	}
+	if r := parse(t, "attach", "--", "--weird"); r.Instance != "--weird" {
+		t.Errorf("attach -- --weird = %+v", r)
+	}
 }
 
 func TestParseDetachKey(t *testing.T) {

@@ -3,6 +3,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -224,8 +225,19 @@ func Parse(args []string, isSubcommand func(string) bool) (Request, error) {
 	opts := options(&r)
 	if cmd, ok := subcommandIndex(args); ok {
 		rest := args[1:]
-		if len(rest) > 0 && rest[0] == "--" {
+		hadSeparator := len(rest) > 0 && rest[0] == "--"
+		if hadSeparator {
 			rest = rest[1:]
+		}
+		if !hadSeparator && len(rest) > 0 {
+			switch rest[0] {
+			case "-h", "--help":
+				r.Help = true
+				return r, nil
+			}
+			if strings.HasPrefix(rest[0], "-") {
+				return Request{}, fmt.Errorf("unknown option for %s: %s", cmd, rest[0])
+			}
 		}
 		switch cmd {
 		case "list":
