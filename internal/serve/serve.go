@@ -29,6 +29,8 @@ const (
 	killTimeout       = 5 * time.Second
 	flushTimeout      = 2 * time.Second
 	replayTimeout     = 10 * time.Second
+	inputExitWait     = time.Second
+	exitLogTail       = 4096
 	truncationWarning = "output was truncated: the client was not reading fast enough"
 )
 
@@ -55,6 +57,7 @@ type supervisor struct {
 	master     *os.File
 	child      *exec.Cmd
 	childDone  chan error
+	childExit  chan struct{}
 	outputDone chan struct{}
 	shutdown   chan struct{}
 	finished   bool // set under mu; the lock also guards finish's done below
@@ -73,15 +76,20 @@ type supervisor struct {
 	stopReplays bool
 	skipOutput  bool
 	scrollback  []byte
-	exit        *instance.Exit
+	// unseen is output produced while no client is attached, for the exit log.
+	unseen []byte
+	// replayed records a client attaching after the child exited.
+	replayed bool
+	exit     *instance.Exit
 
 	// stdin is the write end of a non-interactive instance's stdin pipe
 	// (nil for an interactive one, which reads its pseudo-terminal); closing
 	// it delivers EOF, once.  emptyLine tracks whether the terminal input
 	// line is complete, for the pty VEOF path.
-	stdin     *os.File
-	stdinMu   sync.Once
-	emptyLine bool
+	stdin       *os.File
+	stdinMu     sync.Once
+	stdinClosed bool
+	emptyLine   bool
 
 	writers  sync.WaitGroup
 	handlers sync.WaitGroup
@@ -259,6 +267,7 @@ func launch(req Request) (_ *supervisor, err error) {
 
 	child := exec.Command(req.Argv[0], req.Argv[1:]...)
 	child.Env = req.Env
+	child.Dir = req.Dir
 	child.Stdin, child.Stdout, child.Stderr = stdin, slave, slave
 	// The controlling terminal is the child's slave: stdin (fd 0) when that
 	// is the slave, stdout (fd 1) when stdin is the non-interactive pipe.
@@ -279,7 +288,12 @@ func launch(req Request) (_ *supervisor, err error) {
 	}
 	s.child = child
 	s.childDone = make(chan error, 1)
-	go func() { s.childDone <- child.Wait() }()
+	s.childExit = make(chan struct{})
+	go func() {
+		err := child.Wait()
+		close(s.childExit)
+		s.childDone <- err
+	}()
 	s.outputDone = make(chan struct{})
 	go s.pump()
 	signal.Notify(s.sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
@@ -407,6 +421,7 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 		exit := *s.exit
 		snapshot := append([]byte(nil), s.scrollback...)
 		wait := s.replayWait
+		s.replayed = true
 		s.markAttachedLocked()
 		s.mu.Unlock()
 		truncated := false
@@ -460,6 +475,7 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 		return
 	}
 	s.clients[c] = struct{}{}
+	s.unseen = nil
 	s.markAttachedLocked()
 	s.writers.Add(1)
 	if ctl.Rows > 0 && ctl.Cols > 0 {
@@ -492,14 +508,22 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 				target = s.stdin
 			}
 			if err := writeAll(target, payload); err != nil {
-				msg := "cannot deliver input"
 				switch {
 				case errors.Is(err, os.ErrDeadlineExceeded):
-					msg = "input queue full; the child is not consuming input"
-				case s.stdin != nil:
-					msg = "stdin is closed; input cannot be delivered"
+					s.detachClient(c, "input queue full; the child is not consuming input")
+					return
+				case s.stdinIsClosed(), errors.Is(err, os.ErrClosed), errors.Is(err, syscall.EBADF):
+					s.detachClient(c, "stdin is closed; input cannot be delivered")
+					return
 				}
-				s.detachClient(c, msg)
+				// A closed pipe or pty means the child has exited. Leave the
+				// client attached so the exit frame, not a detach, reaches it.
+				select {
+				case <-s.childExit:
+					return
+				case <-time.After(inputExitWait):
+				}
+				s.detachClient(c, "cannot deliver input")
 				return
 			}
 			if s.stdin != nil {
@@ -544,9 +568,18 @@ func applyWinsize(master *os.File, rows, cols uint16) {
 // a non-interactive instance, or writing the terminal's VEOF character for
 // an interactive one (the terminal has no half-close). A piped command such
 // as `cat` then sees EOF and exits instead of hanging.
+func (s *supervisor) stdinIsClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stdinClosed
+}
+
 func (s *supervisor) deliverEOF() {
 	s.stdinMu.Do(func() {
 		if s.stdin != nil {
+			s.mu.Lock()
+			s.stdinClosed = true
+			s.mu.Unlock()
 			_ = s.stdin.Close()
 			return
 		}
@@ -754,6 +787,12 @@ func (s *supervisor) broadcastLocked(typ byte, payload []byte) {
 		if len(s.scrollback) > scrollbackLimit {
 			s.scrollback = append([]byte(nil), s.scrollback[len(s.scrollback)-scrollbackLimit:]...)
 		}
+		if len(s.clients) == 0 {
+			s.unseen = append(s.unseen, payload...)
+			if len(s.unseen) > exitLogTail {
+				s.unseen = append([]byte(nil), s.unseen[len(s.unseen)-exitLogTail:]...)
+			}
+		}
 	}
 	f := outFrame{typ, append([]byte(nil), payload...)}
 	for c := range s.clients {
@@ -820,13 +859,11 @@ func logWarnings(path, id string, warnings []string) {
 	}
 }
 
-// logExit records a failure that happened after the supervisor started.  A
-// detached client is gone, so the scrollback would otherwise be dropped
-// without a trace.
+// logExit records a failure that happened after the supervisor started and
+// before any client watched its output.
 func logExit(path, id string, code int, output []byte) {
-	const tail = 4096
-	if len(output) > tail {
-		output = output[len(output)-tail:]
+	if len(output) > exitLogTail {
+		output = output[len(output)-exitLogTail:]
 	}
 	if msg := strings.TrimSpace(string(output)); msg != "" {
 		appendLog(path, id, "exited with code %d: %s", code, msg)
@@ -886,11 +923,8 @@ func (s *supervisor) run() int {
 		retiring = append(retiring, c)
 		delete(s.retiring, c)
 	}
-	snapshot := append([]byte(nil), s.scrollback...)
+	unseen := append([]byte(nil), s.unseen...)
 	s.mu.Unlock()
-	if code != 0 && !shuttingDown && len(clients) == 0 && len(retiring) == 0 {
-		logExit(s.req.LogPath, s.id, code, snapshot)
-	}
 
 	// The instance may exit before the launching client connects; keep the
 	// socket and scrollback alive briefly for it. A shutdown (kill or a
@@ -906,6 +940,12 @@ func (s *supervisor) run() int {
 			case <-time.After(graceAfterExit):
 			}
 		}
+	}
+	s.mu.Lock()
+	replayed := s.replayed
+	s.mu.Unlock()
+	if code != 0 && !shuttingDown && len(clients) == 0 && len(retiring) == 0 && !replayed {
+		logExit(s.req.LogPath, s.id, code, unseen)
 	}
 
 	for _, c := range clients {

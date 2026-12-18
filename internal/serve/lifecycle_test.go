@@ -588,6 +588,127 @@ func TestSupervisorDoesNotLogAttachedFailure(t *testing.T) {
 	}
 }
 
+// Output a client already watched before detaching must not be copied into
+// the exit log; only output produced while detached is recorded.
+func TestSupervisorDoesNotLogOutputSeenBeforeDetach(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "instances.log")
+	s, done := startSupervisorReq(t, Request{
+		Argv:    []string{"/bin/sh", "-c", "printf secret; sleep 0.3; exit 7"},
+		LogPath: logPath,
+	})
+	conn, br := attachTo(t, s)
+	var out strings.Builder
+	for !strings.Contains(out.String(), "secret") {
+		typ, payload, err := instance.ReadFrame(br)
+		if err != nil {
+			t.Fatalf("read frame: %v", err)
+		}
+		if typ == instance.FrameOutput {
+			out.Write(payload)
+		}
+	}
+	_ = conn.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		remaining := len(s.clients)
+		s.mu.Unlock()
+		if remaining == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the client was not removed after detach")
+		}
+		runtime.Gosched()
+	}
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("supervisor did not exit")
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "secret") {
+		t.Errorf("log contains output seen while attached: %q", data)
+	}
+	if !strings.Contains(string(data), "exited with code 7") {
+		t.Errorf("log = %q, want the exit code", data)
+	}
+}
+
+// A client that attaches after a fast failure and replays the output must
+// also keep that output out of the exit log.
+func TestSupervisorDoesNotLogReplayedExit(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "instances.log")
+	s, done := startSupervisorReq(t, Request{
+		Argv:    []string{"/bin/sh", "-c", "printf secret; exit 7"},
+		LogPath: logPath,
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		finished := s.finished
+		s.mu.Unlock()
+		if finished {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("supervisor did not finish")
+		}
+		runtime.Gosched()
+	}
+	_, br := attachTo(t, s)
+	out, ex := readUntilExit(t, br)
+	if !strings.Contains(out, "secret") || ex.Code != 7 {
+		t.Errorf("replay = %q, code %d; want secret and 7", out, ex.Code)
+	}
+	waitExit(t, done, 0)
+	if data, err := os.ReadFile(logPath); err == nil && strings.Contains(string(data), "secret") {
+		t.Errorf("log contains replayed output: %q", data)
+	}
+}
+
+// Input written as the child exits must not detach the client before the
+// exit frame (and its status) arrives.
+func TestSupervisorInputAfterChildExitDeliversExit(t *testing.T) {
+	s, done := startSupervisorReq(t, Request{
+		Argv: []string{"/bin/sh", "-c", "sleep 0.1; exit 7"},
+		Tty:  false,
+	})
+	conn, br := attachTo(t, s)
+	go func() {
+		for {
+			if instance.WriteFrame(conn, instance.FrameInput, []byte("x")) != nil {
+				return
+			}
+		}
+	}()
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		typ, payload, err := instance.ReadFrame(br)
+		if err != nil {
+			t.Fatalf("read frame: %v", err)
+		}
+		if typ == instance.FrameDetach {
+			t.Fatalf("client detached instead of receiving exit: %q", payload)
+		}
+		if typ == instance.FrameExit {
+			var ex instance.Exit
+			if err := json.Unmarshal(payload, &ex); err != nil {
+				t.Fatalf("exit frame: %v", err)
+			}
+			if ex.Code != 7 {
+				t.Errorf("exit code = %d, want 7", ex.Code)
+			}
+			break
+		}
+	}
+	_ = conn.Close()
+	waitExit(t, done, 0)
+}
+
 func TestSupervisorLogsExitAfterDetach(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "instances.log")
 	s, done := startSupervisorReq(t, Request{
@@ -685,6 +806,16 @@ func TestOpenSupervisorLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = f.Close()
+	if _, err := openSupervisorLog(t.TempDir()); err == nil {
+		t.Error("openSupervisorLog accepted a directory")
+	}
+	parent := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(parent, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openSupervisorLog(filepath.Join(parent, "instances.log")); err == nil {
+		t.Error("openSupervisorLog ignored a missing parent directory")
+	}
 }
 
 // A client that stops reading must not block writeLoop forever and keep the

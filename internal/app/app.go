@@ -274,12 +274,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	var cmd []string
-	if req.Exec {
+	switch {
+	case req.Exec:
 		cmd = execCmd
-	} else if req.Shell {
+	case req.Shell:
 		cmd = append([]string{binary, "-l"}, req.AgentArgs...)
-	} else if cmd, err = ag.Command(binary, req.AgentArgs); err != nil {
-		return o.fail(err)
+	case s.Unsandboxed:
+		// The agent's sandbox-only rewrites and refusals do not apply here.
+		cmd = append([]string{binary}, req.AgentArgs...)
+	default:
+		if cmd, err = ag.Command(binary, req.AgentArgs); err != nil {
+			return o.fail(err)
+		}
 	}
 	label := agentName
 	if req.Exec {
@@ -291,20 +297,22 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if s.Unsandboxed {
 		// No sandbox: launch the agent with the host environment, as a
 		// shell in the project would.
-		env := hostEnv(os.Environ())
 		if req.Verbose {
 			o.log("project:  " + s.ProjectDir)
 			o.log("command:  " + binary)
 		}
 		if req.DryRun {
-			fmt.Fprintln(stdout, sandbox.FormatCommand(env, cmd))
+			// Do not dump the full host environment into a preview.
+			fmt.Fprintln(stdout, sandbox.FormatCommand(nil, cmd))
 			return 0
 		}
+		env := hostEnv(os.Environ())
 		guard := runner.NewGuard()
 		defer guard.Stop()
 		return launchInstance(o, req, s.ProjectDir, detachPrefix, guard, serve.Request{
 			Argv:        cmd,
 			Env:         env,
+			Dir:         s.ProjectDir,
 			Agent:       label,
 			InstanceDir: instanceDir(),
 			DetachKey:   s.DetachKey,
@@ -507,6 +515,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // the instance is killed, so the deferred cleanup can run.
 func launchInstance(o output, req cli.Request, project string, detachPrefix byte, guard *runner.Guard, create serve.Request, started func(), stdin io.Reader, stdout, stderr io.Writer) int {
 	rows, cols, tty := initialTerminalSize(stdin, stdout)
+	if req.Detach {
+		// A detached run never attaches, so redirected stdout must not turn
+		// off the terminal on stdin.
+		rows, cols, tty = stdinTerminal(stdin)
+	}
 	create.Project = project
 	create.Rows, create.Cols, create.Tty = rows, cols, tty
 	create.StdinEOF = req.Detach && !tty
