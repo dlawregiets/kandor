@@ -353,6 +353,22 @@ func TestAttachRawPrefixForwardAndDetach(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectAttachInput(t, got, "z")
+	// An unknown key after the prefix is swallowed whole, including multi-byte
+	// runes and escape sequences.
+	if _, err := master.Write([]byte("\x02é")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := master.Write([]byte("z")); err != nil {
+		t.Fatal(err)
+	}
+	expectAttachInput(t, got, "z")
+	if _, err := master.Write([]byte("\x02\x1b[A")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := master.Write([]byte("z")); err != nil {
+		t.Fatal(err)
+	}
+	expectAttachInput(t, got, "z")
 	if _, err := master.Write([]byte("\x02d")); err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +395,7 @@ func TestAttachRawPrefixAfterEscapeSequence(t *testing.T) {
 	}
 	expectAttachInput(t, got, "\x1bOP")
 	expectAttachInput(t, got, "\x02")
-	if _, err := master.Write([]byte("\x1bOP\x02d")); err != nil {
+	if _, err := master.Write([]byte("\x1b\x02d")); err != nil {
 		t.Fatal(err)
 	}
 	ws, err := wait()

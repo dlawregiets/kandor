@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 )
@@ -175,5 +176,31 @@ func TestEnsureDirCreatesMissingParentPrivate(t *testing.T) {
 	}
 	if st.Mode().Perm() != 0o700 {
 		t.Errorf("created parent perms = %o, want 0700", st.Mode().Perm())
+	}
+}
+
+func TestEnsureDirConcurrentStarts(t *testing.T) {
+	for range 20 {
+		root := t.TempDir()
+		dir := filepath.Join(root, "runtime", "kandor")
+		start := make(chan struct{})
+		errs := make(chan error, 8)
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				errs <- EnsureDir(dir, os.Getuid())
+			}()
+		}
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("concurrent EnsureDir: %v", err)
+			}
+		}
 	}
 }

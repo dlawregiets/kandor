@@ -674,3 +674,34 @@ func TestOpenSupervisorLog(t *testing.T) {
 	}
 	_ = f.Close()
 }
+
+// A client that stops reading must not block writeLoop forever and keep the
+// single attach slot pinned.
+func TestSupervisorWriteLoopDeadlineReleasesClient(t *testing.T) {
+	s, done := startSupervisor(t, []string{"/bin/sh", "-c",
+		"head -c 1000000 /dev/zero | tr '\\0' a; exec sleep 30"}, false)
+	conn, _ := attachTo(t, s)
+	// Do not read from conn: the server's socket buffer fills and its writer
+	// must hit the frame deadline and drop the client.
+	_ = conn
+	deadline := time.Now().Add(6 * time.Second)
+	for {
+		s.mu.Lock()
+		remaining := len(s.clients) + len(s.retiring)
+		s.mu.Unlock()
+		if remaining == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("stalled client stayed attached past the write deadline")
+		}
+		runtime.Gosched()
+	}
+	second, _, reply := attachReply(t, s)
+	_ = second.Close()
+	if !reply.OK {
+		t.Errorf("reattach reply = %+v, want OK", reply)
+	}
+	killInstance(t, s)
+	waitExit(t, done, 0)
+}

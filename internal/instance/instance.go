@@ -90,10 +90,11 @@ func EnsureDir(dir string, uid int) error {
 	pst, err := os.Lstat(parent)
 	createdParent := false
 	if errors.Is(err, os.ErrNotExist) {
-		if err := os.Mkdir(parent, 0o700); err != nil {
+		if err := os.Mkdir(parent, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
+		} else if err == nil {
+			createdParent = true
 		}
-		createdParent = true
 		pst, err = os.Lstat(parent)
 	}
 	if err != nil {
@@ -127,7 +128,7 @@ func EnsureDir(dir string, uid int) error {
 	}
 	st, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		if err := os.Mkdir(dir, 0o700); err != nil {
+		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 		st, err = os.Lstat(dir)

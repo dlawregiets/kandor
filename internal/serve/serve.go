@@ -561,24 +561,31 @@ func writeAll(f *os.File, p []byte) error {
 	return nil
 }
 
+func writeClientFrame(conn net.Conn, typ byte, payload []byte) error {
+	if err := conn.SetWriteDeadline(time.Now().Add(flushTimeout)); err != nil {
+		return err
+	}
+	return instance.WriteFrame(conn, typ, payload)
+}
+
 func (s *supervisor) writeLoop(c *client) {
 	defer s.writers.Done()
 	for _, f := range c.pending {
-		if instance.WriteFrame(c.conn, f.typ, f.payload) != nil {
+		if writeClientFrame(c.conn, f.typ, f.payload) != nil {
 			s.removeClient(c)
 			return
 		}
 	}
 	for f := range c.out {
-		if instance.WriteFrame(c.conn, f.typ, f.payload) != nil {
+		if writeClientFrame(c.conn, f.typ, f.payload) != nil {
 			s.removeClient(c)
 			return
 		}
 	}
 	if c.exit != nil {
-		_ = instance.WriteFrame(c.conn, instance.FrameExit, c.exit)
+		_ = writeClientFrame(c.conn, instance.FrameExit, c.exit)
 	} else if c.detach != nil {
-		_ = instance.WriteFrame(c.conn, instance.FrameDetach, c.detach)
+		_ = writeClientFrame(c.conn, instance.FrameDetach, c.detach)
 	}
 	_ = c.conn.Close()
 	s.mu.Lock()

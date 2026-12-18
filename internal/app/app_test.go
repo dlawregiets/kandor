@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/dlawregiets/kandor/internal/attach"
 	"github.com/dlawregiets/kandor/internal/config"
 	"github.com/dlawregiets/kandor/internal/instance"
 	"github.com/dlawregiets/kandor/internal/sandbox"
@@ -551,5 +552,66 @@ func TestAttachFailureNamesRunningInstance(t *testing.T) {
 	err = attachFailure(dir, "dead99", errors.New("connection closed"))
 	if !strings.Contains(err.Error(), "dead99") || strings.Contains(err.Error(), "still running") {
 		t.Errorf("a dead instance was reported as running: %v", err)
+	}
+}
+
+func TestMainExecExitCodeAndCleanup(t *testing.T) {
+	requireBwrap(t)
+	configFile(t, "")
+	t.Setenv("KANDOR_HOME", t.TempDir())
+	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	tmp := t.TempDir()
+	project := t.TempDir()
+	code, out, errs := call(t, "-C", project, "exec", "--", "/bin/sh", "-c", "printf hi; exit 3")
+	if code != 3 {
+		t.Fatalf("code = %d, want 3; stderr = %q", code, errs)
+	}
+	if !strings.Contains(out, "hi") {
+		t.Errorf("stdout = %q, want hi", out)
+	}
+	if list, err := instance.List(instanceDir()); err != nil || len(list) != 0 {
+		t.Errorf("instances after exit = %v, %v; want none", list, err)
+	}
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+		t.Errorf("temporary profile data was not cleaned up: %v", entries)
+	}
+}
+
+func TestMainDetachThenKill(t *testing.T) {
+	requireBwrap(t)
+	configFile(t, "")
+	t.Setenv("KANDOR_HOME", t.TempDir())
+	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	project := t.TempDir()
+	code, out, errs := call(t, "-C", project, "--detach", "exec", "--", "/bin/sleep", "30")
+	if code != 0 {
+		t.Fatalf("detach code = %d, stderr = %q", code, errs)
+	}
+	id := strings.TrimSpace(out)
+	if id == "" {
+		t.Fatalf("detach printed no id: %q", out)
+	}
+	t.Cleanup(func() {
+		if _, err := instance.Load(instanceDir(), id); err == nil {
+			_ = attach.Kill(instance.SocketPath(instanceDir(), id))
+		}
+	})
+	if list, err := instance.List(instanceDir()); err != nil || len(list) == 0 {
+		t.Fatalf("instance list after detach = %v, %v; want the new instance", list, err)
+	}
+	code, _, errs = call(t, "kill", id)
+	if code != 0 {
+		t.Fatalf("kill code = %d, stderr = %q", code, errs)
+	}
+	if list, err := instance.List(instanceDir()); err != nil || len(list) != 0 {
+		t.Errorf("instances after kill = %v, %v; want none", list, err)
 	}
 }

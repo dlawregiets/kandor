@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"unicode/utf8"
 
 	"github.com/dlawregiets/kandor/internal/instance"
 	"github.com/dlawregiets/kandor/internal/pty"
@@ -264,23 +265,31 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 							}
 							pending = append(pending, ev.raw...)
 						default:
-							for _, b := range ev.raw {
+							for i := 0; i < len(ev.raw); {
+								end := nextRawUnit(ev.raw, i)
+								unit := ev.raw[i:end]
+								i = end
+								b := byte(0)
+								single := len(unit) == 1
+								if single {
+									b = unit[0]
+								}
 								switch {
-								case detachPrefix != 0 && b == detachPrefix && !prefix:
+								case single && detachPrefix != 0 && b == detachPrefix && !prefix:
 									if !flush() {
 										return
 									}
 									prefix = true
-								case detachPrefix != 0 && prefix && (b == 'd' || b == 'D'):
+								case single && detachPrefix != 0 && prefix && (b == 'd' || b == 'D'):
 									if !flush() {
 										return
 									}
 									detached = true
 									requestDetach("detached")
-								case detachPrefix != 0 && prefix && b == detachPrefix:
+								case single && detachPrefix != 0 && prefix && b == detachPrefix:
 									pending = append(pending, b)
 									prefix = false
-								case b == 0x1a && detachPrefix != 0 && detachPrefix != 0x1a:
+								case single && b == 0x1a && detachPrefix != 0 && detachPrefix != 0x1a:
 									if !flush() {
 										return
 									}
@@ -291,7 +300,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 								case detachPrefix != 0 && prefix:
 									prefix = false
 								default:
-									pending = append(pending, b)
+									pending = append(pending, unit...)
 								}
 								if detached {
 									break
@@ -463,4 +472,49 @@ func sameUser(conn net.Conn) bool {
 		return false
 	}
 	return gerr == nil && cred != nil && int(cred.Uid) == os.Getuid()
+}
+
+// nextRawUnit returns the end of one key unit in a raw event: a complete
+// escape sequence/escape-prefixed key or one UTF-8 rune, so a pending detach
+// prefix swallows the whole key instead of splitting it.
+func nextRawUnit(raw []byte, i int) int {
+	if raw[i] == 0x1b {
+		if i+1 < len(raw) && raw[i+1] == '[' {
+			j := i + 2
+			for j < len(raw) && raw[j] >= 0x20 && raw[j] <= 0x3f {
+				j++
+			}
+			if j < len(raw) && raw[j] >= 0x40 && raw[j] <= 0x7e {
+				return j + 1
+			}
+			return len(raw)
+		}
+		if i+1 < len(raw) && raw[i+1] == 'O' {
+			if i+2 < len(raw) && raw[i+2] >= 0x20 && raw[i+2] != 0x7f {
+				return i + 3
+			}
+			if i+2 < len(raw) {
+				return i + 2
+			}
+			return len(raw)
+		}
+		if i+1 < len(raw) {
+			r, size := utf8.DecodeRune(raw[i+1:])
+			if size < 1 {
+				size = 1
+			}
+			// ESC followed by a control byte is a lone Escape, not an
+			// escape-prefixed key; leave the control byte for prefix handling.
+			if r < 0x20 || r == 0x7f {
+				return i + 1
+			}
+			return i + 1 + size
+		}
+		return i + 1
+	}
+	_, size := utf8.DecodeRune(raw[i:])
+	if size < 1 {
+		size = 1
+	}
+	return i + size
 }
