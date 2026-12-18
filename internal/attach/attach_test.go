@@ -225,6 +225,11 @@ func TestAttachDetachKeyWithRedirectedStdout(t *testing.T) {
 	if !strings.Contains(errs.String(), "detached") {
 		t.Errorf("stderr = %q, want the detach notice", errs.String())
 	}
+	// Raw mode turns off the local echo, and the child's echo follows stdout,
+	// so the user must be told why typing looks dead.
+	if !strings.Contains(errs.String(), "stdout is redirected") {
+		t.Errorf("stderr = %q, want the redirected-stdout warning", errs.String())
+	}
 }
 
 func TestAttachDetachFrame(t *testing.T) {

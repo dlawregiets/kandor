@@ -40,7 +40,8 @@ func instanceDir() string {
 // Only stdin decides interactivity: with a redirected stdout such as
 // `kandor run > log` the attach client still raw-modes the terminal on stdin,
 // so the instance needs its own pseudo-terminal to echo and edit lines.  The
-// size comes from stdout when that is a terminal, from stdin otherwise.
+// size is refined from stdout when it is a terminal too, and stays the
+// 24x80 default otherwise, as for `kandor --detach </dev/null`.
 func terminalSize(stdin io.Reader, stdout io.Writer) (rows, cols uint16, tty bool) {
 	rows, cols = 24, 80
 	in, ok := stdin.(*os.File)

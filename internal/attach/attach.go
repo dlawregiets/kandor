@@ -66,6 +66,12 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		if r, c, ok := pty.GetWinsize(inFd); ok {
 			rows, cols = r, c
 		}
+		// The child echoes and edits lines on its own pseudo-terminal, and
+		// that output follows stdout. Raw mode turns off the local echo,
+		// so with a redirected stdout typing looks dead.
+		if f, ok := out.(*os.File); !ok || !pty.IsTerminal(f.Fd()) {
+			fmt.Fprintln(errw, "kandor: warning: stdout is redirected, so typed input is not echoed here; the agent draws into it")
+		}
 	}
 
 	conn, err := net.Dial("unix", socket)
