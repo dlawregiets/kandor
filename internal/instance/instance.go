@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -27,6 +28,9 @@ type Info struct {
 	// DetachKey is the prefix string resolved when the instance started, so
 	// a later attach uses the same key the start used.
 	DetachKey string `json:"detach_key,omitempty"`
+	// PIDStart is the process start time from /proc/PID/stat.  It prevents a
+	// recycled PID from keeping a dead instance alive in the registry.
+	PIDStart uint64 `json:"pid_start,omitempty"`
 }
 
 // Frame types on an attached socket. The first line is JSON control
@@ -37,6 +41,7 @@ const (
 	FrameInput  = 'i' // client -> instance: terminal input
 	FrameEOF    = 'e' // client -> instance: stdin hit EOF, deliver it to the child
 	FrameResize = 'r' // client -> instance: 2x uint16 rows, cols
+	FrameDetach = 'd' // instance -> client: detach because the output queue filled
 	FrameExit   = 'x' // instance -> client: JSON Exit
 )
 
@@ -199,6 +204,51 @@ func Alive(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
+// ProcessStart returns the kernel start time of pid.  Linux exposes it as
+// field 22 of /proc/PID/stat; the command name can contain spaces or ')',
+// so fields are read after its final closing parenthesis.
+func ProcessStart(pid int) (uint64, error) {
+	if pid <= 0 {
+		return 0, fmt.Errorf("invalid pid %d", pid)
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	if err != nil {
+		return 0, err
+	}
+	end := strings.LastIndexByte(string(data), ')')
+	if end < 0 {
+		return 0, fmt.Errorf("invalid process stat for pid %d", pid)
+	}
+	fields := strings.Fields(string(data[end+1:]))
+	// The remaining fields start at field 3 (state); starttime is field 22.
+	if len(fields) <= 19 {
+		return 0, fmt.Errorf("short process stat for pid %d", pid)
+	}
+	return strconv.ParseUint(fields[19], 10, 64)
+}
+
+// AliveProcess reports whether pid is the process recorded by start.  An
+// entry from an older registry has no start time and falls back to Alive.
+// If the process exists but its start time cannot be read, the entry is kept:
+// a transient /proc error must not unregister a live instance.
+func AliveProcess(pid int, start uint64) bool {
+	return aliveProcess(pid, start, ProcessStart)
+}
+
+func aliveProcess(pid int, start uint64, startOf func(int) (uint64, error)) bool {
+	if !Alive(pid) {
+		return false
+	}
+	if start == 0 {
+		return true
+	}
+	current, err := startOf(pid)
+	if err != nil {
+		return true
+	}
+	return current == start
+}
+
 func readAll(dir string) ([]Info, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -226,7 +276,7 @@ func readAll(dir string) ([]Info, error) {
 		// The socket path is derived from the directory and id, never trusted
 		// from the file, so an entry cannot redirect reads or cleanup.
 		in.Socket = SocketPath(dir, in.ID)
-		if !Alive(in.PID) {
+		if !AliveProcess(in.PID, in.PIDStart) {
 			// Stale entry: the supervisor is gone. Clean up its leftover
 			// socket too if it crashed before removing it.
 			os.Remove(filepath.Join(dir, e.Name()))

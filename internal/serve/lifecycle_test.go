@@ -3,6 +3,7 @@ package serve
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -55,8 +56,9 @@ func startSupervisorReq(t *testing.T, req Request) (*supervisor, chan int) {
 	return s, done
 }
 
-// attachTo connects to an instance's socket and sends an attach control line.
-func attachTo(t *testing.T, s *supervisor) (net.Conn, *bufio.Reader) {
+// attachReply connects to an instance's socket and sends an attach control
+// line, returning the server's reply without requiring it to succeed.
+func attachReply(t *testing.T, s *supervisor) (net.Conn, *bufio.Reader, instance.Reply) {
 	t.Helper()
 	conn, err := net.Dial("unix", s.sock)
 	if err != nil {
@@ -64,23 +66,35 @@ func attachTo(t *testing.T, s *supervisor) (net.Conn, *bufio.Reader) {
 	}
 	// A read that never arrives must fail the test, not hang it.
 	_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
-	t.Cleanup(func() { _ = conn.Close() })
-	buf := make([]byte, 0, 16)
 	ctl := instance.Control{Cmd: "attach", Rows: 24, Cols: 80}
-	buf = append(buf, mustJSON(t, ctl)...)
-	buf = append(buf, '\n')
+	buf := append(mustJSON(t, ctl), '\n')
 	if _, err := conn.Write(buf); err != nil {
+		_ = conn.Close()
 		t.Fatalf("write control: %v", err)
 	}
 	br := bufio.NewReader(conn)
 	line, err := br.ReadBytes('\n')
 	if err != nil {
+		_ = conn.Close()
 		t.Fatalf("read reply: %v", err)
 	}
 	var reply instance.Reply
-	if err := json.Unmarshal(line, &reply); err != nil || !reply.OK {
+	if err := json.Unmarshal(line, &reply); err != nil {
+		_ = conn.Close()
 		t.Fatalf("attach reply = %q, %v", line, err)
 	}
+	return conn, br, reply
+}
+
+// attachTo connects to an instance's socket and requires a successful attach.
+func attachTo(t *testing.T, s *supervisor) (net.Conn, *bufio.Reader) {
+	t.Helper()
+	conn, br, reply := attachReply(t, s)
+	if !reply.OK {
+		_ = conn.Close()
+		t.Fatalf("attach refused: %s", reply.Error)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
 	return conn, br
 }
 
@@ -124,6 +138,58 @@ func waitExit(t *testing.T, done chan int, want int) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("supervisor did not exit")
+	}
+}
+
+func TestSupervisorRefusesSecondAttach(t *testing.T) {
+	s, done := startSupervisor(t, []string{"/bin/sleep", "30"}, false)
+	first, _ := attachTo(t, s)
+	second, _, reply := attachReply(t, s)
+	_ = second.Close()
+	if reply.OK || reply.Error != "already attached" {
+		t.Errorf("second attach reply = %+v, want already attached", reply)
+	}
+	_ = first.Close()
+	killInstance(t, s)
+	waitExit(t, done, 0)
+}
+
+func TestBroadcastDetachesSlowClient(t *testing.T) {
+	clientConn, peer := net.Pipe()
+	defer func() { _ = clientConn.Close() }()
+	defer func() { _ = peer.Close() }()
+	c := &client{conn: clientConn, out: make(chan outFrame)}
+	s := &supervisor{
+		clients:  map[*client]struct{}{c: {}},
+		retiring: map[*client]struct{}{},
+	}
+	s.mu.Lock()
+	s.broadcastLocked(instance.FrameOutput, []byte("output"))
+	s.mu.Unlock()
+	if _, ok := s.clients[c]; ok {
+		t.Fatal("a slow client remained in the active client set")
+	}
+	if _, ok := s.retiring[c]; !ok {
+		t.Fatal("a slow client was not retired for a detach frame")
+	}
+	done := make(chan struct{})
+	s.writers.Add(1)
+	go func() {
+		s.writeLoop(c)
+		close(done)
+	}()
+	_ = peer.SetReadDeadline(time.Now().Add(5 * time.Second))
+	typ, payload, err := instance.ReadFrame(peer)
+	if err != nil {
+		t.Fatalf("read detach frame: %v", err)
+	}
+	if typ != instance.FrameDetach || string(payload) != "output queue full" {
+		t.Errorf("frame = %q %q, want detach with output queue full", typ, payload)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("slow client writer did not finish")
 	}
 }
 
@@ -289,6 +355,76 @@ func TestSupervisorStdinEOFForDetachedInstance(t *testing.T) {
 		t.Errorf("exit code = %d, want 0: cat did not see EOF", ex.Code)
 	}
 	waitExit(t, done, 0)
+}
+
+func TestWriteSharedPID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pid")
+	if err := os.WriteFile(path, []byte("old\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSharedPID(path); err != nil {
+		t.Fatalf("writeSharedPID: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(data)) != fmt.Sprint(os.Getpid()) {
+		t.Errorf("pid file = %q, want %d", data, os.Getpid())
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Errorf("pid file mode = %o, want 0600", st.Mode().Perm())
+	}
+}
+
+func TestWriteSharedPIDFailurePreservesDestination(t *testing.T) {
+	dir := t.TempDir()
+	destination := filepath.Join(dir, "pid")
+	if err := os.Mkdir(destination, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSharedPID(destination); err == nil {
+		t.Fatal("writeSharedPID succeeded with a directory destination")
+	}
+	st, err := os.Stat(destination)
+	if err != nil || !st.IsDir() {
+		t.Errorf("destination was changed: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".pid-") {
+			t.Errorf("temporary PID file was not removed: %s", entry.Name())
+		}
+	}
+}
+
+func TestLaunchRejectsSharedPIDWriteFailure(t *testing.T) {
+	dir := t.TempDir()
+	_, err := launch(Request{
+		Argv:        []string{"/bin/true"},
+		Project:     dir,
+		InstanceDir: dir,
+		SharedPID:   filepath.Join(dir, "missing", "pid"),
+	})
+	if err == nil {
+		t.Fatal("launch succeeded with an unwritable shared PID file")
+	}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".json") || strings.HasSuffix(entry.Name(), ".sock") {
+			t.Errorf("launch left registry entry %s behind", entry.Name())
+		}
+	}
 }
 
 func TestSupervisorRegistryRecordsDetachKey(t *testing.T) {

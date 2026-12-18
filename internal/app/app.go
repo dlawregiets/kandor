@@ -305,10 +305,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if req.DryRun {
 		fx = effects.Plan{}
 	}
-	layout, cleanup, err := profile.Setup(s, host, kandorHome, tmpdir, uid, profileScope(agentName), fx)
+	layout, cleanup, wait, err := profile.SetupWithWait(s, host, kandorHome, tmpdir, uid, profileScope(agentName), fx)
 	if err != nil {
 		return o.fail(err)
 	}
+	// The supervisor owns the new shared profile after a successful start,
+	// but the foreground must still finish the stale-directory sweep before
+	// exiting, including on the --detach path.
+	defer wait()
 	cleanupNeeded := true
 	execData := ""
 	defer func() {

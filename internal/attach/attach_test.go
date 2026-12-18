@@ -103,6 +103,22 @@ func TestKill(t *testing.T) {
 	<-done
 }
 
+func TestAttachDetachFrame(t *testing.T) {
+	sock, done := startFake(t, func(conn net.Conn, _ instance.Control) {
+		_, _ = conn.Write([]byte("{\"ok\":true}\n"))
+		_ = instance.WriteFrame(conn, instance.FrameDetach, []byte("output queue full"))
+	})
+	var out, errs bytes.Buffer
+	code, err := Run(sock, DefaultPrefix, strings.NewReader(""), &out, &errs)
+	<-done
+	if err != nil || code != 0 {
+		t.Errorf("Run = %d, %v, want a normal detach", code, err)
+	}
+	if !strings.Contains(errs.String(), "output queue full") || !strings.Contains(errs.String(), "instance still running") {
+		t.Errorf("detach notice = %q", errs.String())
+	}
+}
+
 func TestAttachRefused(t *testing.T) {
 	sock, done := startFake(t, func(conn net.Conn, _ instance.Control) {
 		_, _ = conn.Write([]byte("{\"error\":\"already attached\"}\n"))

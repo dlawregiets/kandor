@@ -2,6 +2,7 @@ package instance
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,6 +50,39 @@ func TestRegistryDropsStaleEntry(t *testing.T) {
 	}
 	if len(list) != 0 {
 		t.Fatalf("List = %+v, want stale entry dropped", list)
+	}
+}
+
+func TestRegistryDropsRecycledPID(t *testing.T) {
+	dir := t.TempDir()
+	start, err := ProcessStart(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	live := Info{ID: "live01", PID: os.Getpid(), PIDStart: start, Socket: SocketPath(dir, "live01"), Started: time.Now()}
+	recycled := Info{ID: "old01", PID: os.Getpid(), PIDStart: start + 1, Socket: SocketPath(dir, "old01"), Started: time.Now()}
+	for _, in := range []Info{live, recycled} {
+		if err := Save(dir, in); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].ID != live.ID {
+		t.Fatalf("List = %+v, want only the matching process", list)
+	}
+	if _, err := os.Stat(jsonPath(dir, recycled.ID)); !os.IsNotExist(err) {
+		t.Errorf("recycled process entry was not removed: %v", err)
+	}
+}
+
+func TestAliveProcessKeepsEntryOnStartError(t *testing.T) {
+	if !aliveProcess(os.Getpid(), 1, func(int) (uint64, error) {
+		return 0, errors.New("temporary /proc error")
+	}) {
+		t.Error("a live process was rejected because its start time could not be read")
 	}
 }
 

@@ -123,7 +123,8 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		// restore the terminal, stop so the shell can take over, then re-enter
 		// raw mode and sync the window size after `fg`.
 		// shortcut: no escape to forward a literal Ctrl-z to the sandbox, and
-		// a suspended client can be dropped if output fills its 64-frame queue.
+		// output produced while suspended may be skipped; upgrade with
+		// per-client flow control if that loss matters.
 		suspendLocal = func() error {
 			termMu.Lock()
 			if rawOn {
@@ -367,6 +368,14 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 			if err != nil {
 				return 1, err
 			}
+		case instance.FrameDetach:
+			restore()
+			msg := string(payload)
+			if msg == "" {
+				msg = "detached"
+			}
+			fmt.Fprintf(errw, "kandor: %s (instance still running)\n", msg)
+			return 0, nil
 		case instance.FrameExit:
 			var ex instance.Exit
 			if err := json.Unmarshal(payload, &ex); err != nil {

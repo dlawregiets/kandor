@@ -40,6 +40,8 @@ type client struct {
 	out     chan outFrame
 	// exit is the final frame written after the queued output has drained.
 	exit []byte
+	// detach is sent instead of exit when the output queue overflowed.
+	detach []byte
 }
 
 type supervisor struct {
@@ -58,8 +60,11 @@ type supervisor struct {
 	attached   sync.Once
 	sigs       chan os.Signal
 
-	mu         sync.Mutex
-	clients    map[*client]struct{}
+	mu      sync.Mutex
+	clients map[*client]struct{}
+	// retiring contains clients whose output queue overflowed.  Their writer
+	// sends a detach frame and then closes the connection.
+	retiring   map[*client]struct{}
 	scrollback []byte
 	exit       *instance.Exit
 
@@ -198,14 +203,20 @@ func launch(req Request) (_ *supervisor, err error) {
 		attachedCh: make(chan struct{}),
 		acceptCh:   make(chan struct{}),
 		clients:    map[*client]struct{}{},
+		retiring:   map[*client]struct{}{},
 		sigs:       make(chan os.Signal, 1),
 		stdin:      writeStdin,
 		emptyLine:  true,
 	}
 
+	pidStart, err := instance.ProcessStart(os.Getpid())
+	if err != nil {
+		return nil, fmt.Errorf("cannot determine the supervisor process start: %w", err)
+	}
 	info := instance.Info{
 		ID:        id,
 		PID:       os.Getpid(),
+		PIDStart:  pidStart,
 		Socket:    sock,
 		Project:   req.Project,
 		Agent:     req.Agent,
@@ -222,7 +233,9 @@ func launch(req Request) (_ *supervisor, err error) {
 	})
 
 	if req.SharedPID != "" {
-		_ = os.WriteFile(req.SharedPID, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600)
+		if err := writeSharedPID(req.SharedPID); err != nil {
+			return nil, fmt.Errorf("cannot write the shared profile PID file: %w", err)
+		}
 	}
 
 	child := exec.Command(req.Argv[0], req.Argv[1:]...)
@@ -256,6 +269,31 @@ func launch(req Request) (_ *supervisor, err error) {
 		s.deliverEOF()
 	}
 	return s, nil
+}
+
+// writeSharedPID atomically replaces path with the supervisor's PID.  A
+// failed write must not leave the foreground PID in place, which could make
+// a live shared profile look stale to a later run.
+func writeSharedPID(path string) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".pid-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+	}()
+	if _, err := f.WriteString(strconv.Itoa(os.Getpid()) + "\n"); err != nil {
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 func (s *supervisor) accept() {
@@ -358,6 +396,12 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 		payload, _ := json.Marshal(exit)
 		_ = instance.WriteFrame(conn, instance.FrameExit, payload)
 		conn.Close()
+		return
+	}
+	if len(s.clients) > 0 {
+		s.mu.Unlock()
+		_ = replyLine(conn, instance.Reply{Error: "already attached"})
+		_ = conn.Close()
 		return
 	}
 	c := &client{
@@ -480,8 +524,14 @@ func (s *supervisor) writeLoop(c *client) {
 	}
 	if c.exit != nil {
 		_ = instance.WriteFrame(c.conn, instance.FrameExit, c.exit)
+	} else if c.detach != nil {
+		_ = instance.WriteFrame(c.conn, instance.FrameDetach, c.detach)
 	}
-	c.conn.Close()
+	_ = c.conn.Close()
+	s.mu.Lock()
+	delete(s.clients, c)
+	delete(s.retiring, c)
+	s.mu.Unlock()
 }
 
 func (s *supervisor) removeClient(c *client) {
@@ -489,9 +539,25 @@ func (s *supervisor) removeClient(c *client) {
 	if _, ok := s.clients[c]; ok {
 		delete(s.clients, c)
 		close(c.out)
-		c.conn.Close()
 	}
+	delete(s.retiring, c)
 	s.mu.Unlock()
+	_ = c.conn.Close()
+}
+
+// retireClientLocked moves a slow client out of the active set.  Its writer
+// drains the queued frames, sends FrameDetach, and closes the connection.
+func (s *supervisor) retireClientLocked(c *client) {
+	if _, ok := s.clients[c]; !ok || c.detach != nil {
+		return
+	}
+	delete(s.clients, c)
+	if s.retiring == nil {
+		s.retiring = make(map[*client]struct{})
+	}
+	s.retiring[c] = struct{}{}
+	c.detach = []byte("output queue full")
+	close(c.out)
 }
 
 func (s *supervisor) pump() {
@@ -522,9 +588,7 @@ func (s *supervisor) broadcastLocked(typ byte, payload []byte) {
 		select {
 		case c.out <- f:
 		default:
-			delete(s.clients, c)
-			close(c.out)
-			c.conn.Close()
+			s.retireClientLocked(c)
 		}
 	}
 }
@@ -624,6 +688,11 @@ func (s *supervisor) run() int {
 		clients = append(clients, c)
 		delete(s.clients, c)
 	}
+	var retiring []*client
+	for c := range s.retiring {
+		retiring = append(retiring, c)
+		delete(s.retiring, c)
+	}
 	s.mu.Unlock()
 
 	// The instance may exit before the launching client connects; keep the
@@ -653,6 +722,14 @@ func (s *supervisor) run() int {
 	instance.Remove(s.req.InstanceDir, s.id)
 	os.Remove(s.sock)
 	waitFor(&s.writers, flushTimeout)
+	// A client that stopped reading may still be blocked in WriteFrame.
+	// Closing its connection unblocks the writer instead of leaking it.
+	for _, c := range clients {
+		_ = c.conn.Close()
+	}
+	for _, c := range retiring {
+		_ = c.conn.Close()
+	}
 	close(s.finishedCh)
 	waitFor(&s.handlers, flushTimeout)
 	s.deliverEOF()
