@@ -24,11 +24,12 @@ import (
 )
 
 const (
-	scrollbackLimit = 1 << 20
-	graceAfterExit  = 2 * time.Second
-	killTimeout     = 5 * time.Second
-	flushTimeout    = 2 * time.Second
-	replayTimeout   = 10 * time.Second
+	scrollbackLimit   = 1 << 20
+	graceAfterExit    = 2 * time.Second
+	killTimeout       = 5 * time.Second
+	flushTimeout      = 2 * time.Second
+	replayTimeout     = 10 * time.Second
+	truncationWarning = "output was truncated: the client was not reading fast enough"
 )
 
 type outFrame struct {
@@ -408,6 +409,7 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 		wait := s.replayWait
 		s.markAttachedLocked()
 		s.mu.Unlock()
+		truncated := false
 		defer func() {
 			s.mu.Lock()
 			delete(s.replaying, conn)
@@ -421,15 +423,20 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 			conn.Close()
 			return
 		}
-		deadline := time.Now().Add(wait)
+		// Finish early enough to send FrameExit before run's handler wait ends.
+		deadline := time.Now().Add(wait / 2)
 		for _, f := range replayFrames(snapshot) {
 			if time.Now().After(deadline) {
+				truncated = true
 				break
 			}
 			if writeClientFrame(conn, f.typ, f.payload) != nil {
 				conn.Close()
 				return
 			}
+		}
+		if truncated {
+			exit.Warnings = append(exit.Warnings, truncationWarning)
 		}
 		payload, _ := json.Marshal(exit)
 		_ = writeClientFrame(conn, instance.FrameExit, payload)
@@ -624,17 +631,32 @@ func (s *supervisor) shouldSkipOutput() bool {
 	return s.skipOutput
 }
 
+func exitWithWarning(payload []byte, msg string) []byte {
+	var ex instance.Exit
+	if json.Unmarshal(payload, &ex) != nil {
+		return payload
+	}
+	ex.Warnings = append(ex.Warnings, msg)
+	data, err := json.Marshal(ex)
+	if err != nil {
+		return payload
+	}
+	return data
+}
+
 func (s *supervisor) writeLoop(c *client) {
 	defer s.writers.Done()
 	if s.sendRetiredDetach(c) {
 		return
 	}
+	truncated := false
 	skip := false
 	for _, f := range c.pending {
 		if s.sendRetiredDetach(c) {
 			return
 		}
 		if s.shouldSkipOutput() {
+			truncated = true
 			skip = true
 			break
 		}
@@ -649,6 +671,7 @@ func (s *supervisor) writeLoop(c *client) {
 				return
 			}
 			if s.shouldSkipOutput() {
+				truncated = true
 				break
 			}
 			if writeClientFrame(c.conn, f.typ, f.payload) != nil {
@@ -660,8 +683,14 @@ func (s *supervisor) writeLoop(c *client) {
 	if s.sendRetiredDetach(c) {
 		return
 	}
-	if c.exit != nil {
-		_ = writeClientFrame(c.conn, instance.FrameExit, c.exit)
+	s.mu.Lock()
+	exit := c.exit
+	s.mu.Unlock()
+	if exit != nil {
+		if truncated {
+			exit = exitWithWarning(exit, truncationWarning)
+		}
+		_ = writeClientFrame(c.conn, instance.FrameExit, exit)
 	}
 	s.finishClient(c)
 }

@@ -829,7 +829,119 @@ func TestSupervisorSkipsBacklogForExitFrame(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read frame: %v", err)
 	}
-	if typ != instance.FrameExit || string(payload) != `{"code":0}` {
-		t.Errorf("frame = %q %q, want exit frame skipping output backlog", typ, payload)
+	if typ != instance.FrameExit {
+		t.Fatalf("frame = %q %q, want exit frame skipping output backlog", typ, payload)
 	}
+	var ex instance.Exit
+	if err := json.Unmarshal(payload, &ex); err != nil {
+		t.Fatalf("exit frame: %v", err)
+	}
+	if ex.Code != 0 || len(ex.Warnings) == 0 || !strings.Contains(ex.Warnings[0], "truncated") {
+		t.Errorf("exit = %+v, want code 0 with truncation warning", ex)
+	}
+}
+
+// A slow reader during shutdown gets an exit frame that warns about the
+// truncated output instead of a silent clean exit.
+func TestSupervisorShutdownReportsTruncatedOutput(t *testing.T) {
+	s, done := startSupervisorSetup(t, Request{
+		Argv: []string{"/bin/sh", "-c",
+			"sleep 0.05; head -c 131072 /dev/zero | tr '\\0' a"},
+		Tty: false,
+	}, func(s *supervisor) {
+		s.replayWait = 80 * time.Millisecond
+	})
+	_, br := attachTo(t, s)
+	// Keep the socket buffer small so the writer backs up and hits the short
+	// shutdown budget while the client drains frames slowly.
+	s.mu.Lock()
+	for c := range s.clients {
+		if uc, ok := c.conn.(*net.UnixConn); ok {
+			_ = uc.SetWriteBuffer(4096)
+		}
+	}
+	s.mu.Unlock()
+	var sawWarning bool
+	got := 0
+	for {
+		time.Sleep(10 * time.Millisecond)
+		typ, payload, err := instance.ReadFrame(br)
+		if err != nil {
+			t.Fatalf("read frame: %v", err)
+		}
+		if typ != instance.FrameExit {
+			got += len(payload)
+			continue
+		}
+		var ex instance.Exit
+		if err := json.Unmarshal(payload, &ex); err != nil {
+			t.Fatalf("exit frame: %v", err)
+		}
+		for _, w := range ex.Warnings {
+			if strings.Contains(w, "truncated") {
+				sawWarning = true
+			}
+		}
+		break
+	}
+	if !sawWarning {
+		t.Error("exit frame did not warn about truncated output")
+	}
+	if got >= 131072 {
+		t.Errorf("received all %d output bytes; the test did not exercise truncation", got)
+	}
+	waitExit(t, done, 0)
+}
+
+func TestSupervisorFinishedReplayReportsTruncatedOutput(t *testing.T) {
+	s, done := startSupervisorSetup(t, Request{
+		Argv: []string{"/bin/sh", "-c",
+			"head -c 1048576 /dev/zero | tr '\\0' a"},
+		Tty: false,
+	}, func(s *supervisor) {
+		s.replayWait = 80 * time.Millisecond
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.mu.Lock()
+		finished := s.finished
+		s.mu.Unlock()
+		if finished {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("supervisor did not finish")
+		}
+		runtime.Gosched()
+	}
+	conn, br, reply := attachReply(t, s)
+	t.Cleanup(func() { _ = conn.Close() })
+	if !reply.OK {
+		t.Fatalf("attach refused: %s", reply.Error)
+	}
+	var sawWarning bool
+	for {
+		time.Sleep(5 * time.Millisecond)
+		typ, payload, err := instance.ReadFrame(br)
+		if err != nil {
+			t.Fatalf("read frame: %v", err)
+		}
+		if typ != instance.FrameExit {
+			continue
+		}
+		var ex instance.Exit
+		if err := json.Unmarshal(payload, &ex); err != nil {
+			t.Fatalf("exit frame: %v", err)
+		}
+		for _, w := range ex.Warnings {
+			if strings.Contains(w, "truncated") {
+				sawWarning = true
+			}
+		}
+		break
+	}
+	if !sawWarning {
+		t.Error("finished replay exit frame did not warn about truncated output")
+	}
+	waitExit(t, done, 0)
 }
