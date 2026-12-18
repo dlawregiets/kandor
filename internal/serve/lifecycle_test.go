@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -225,6 +226,21 @@ func TestSupervisorReplaysScrollbackOnReattach(t *testing.T) {
 		}
 	}
 	_ = conn.Close()
+	// Closing a connection does not synchronously remove the server's client.
+	// Wait for the read loop to observe EOF before testing reattachment.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s.mu.Lock()
+		remaining := len(s.clients)
+		s.mu.Unlock()
+		if remaining == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the first client was not removed after disconnect")
+		}
+		runtime.Gosched()
+	}
 
 	conn2, br2 := attachTo(t, s)
 	if err := instance.WriteFrame(conn2, instance.FrameInput, []byte("ok\n")); err != nil {
