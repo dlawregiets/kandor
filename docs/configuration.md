@@ -26,7 +26,7 @@ Run `kandor --help` for the full list. Common options:
 | `--allow-userns` | Allow nested user namespaces |
 | `--new-session` / `--no-new-session` | Detach from the instance's private pseudo-terminal vs. keep it as the controlling terminal (resizing) |
 | `--detach`, `-d` | Start the instance and exit without attaching; prints the instance id |
-| `--detach-key KEY` | Attach detach prefix: `ctrl-a`..`ctrl-z`, or `none` to disable (default `ctrl-b`) |
+| `--detach-key KEY` | Attach detach prefix: `ctrl-a`..`ctrl-z` (except ctrl-h/i/j/m), or `none` to disable (default `ctrl-b`) |
 | `--shell` | Run a shell inside the sandbox |
 | `--dry-run` | Print the planned bwrap command; creates nothing (redacts secrets) |
 
@@ -34,9 +34,10 @@ The detach key is the prefix followed by `d` while attached. It is fixed
 when the instance starts from the resolved configuration (`[instances]
 detach_key`, a section or include, the project file, or `--detach-key`), and
 `kandor attach` uses the key recorded with that instance, so changing the
-configuration later does not affect running instances. When the prefix is not
-`ctrl-z`, pressing **Ctrl-z** suspends the attaching client (`fg` resumes it)
-instead of stopping the sandboxed agent.
+configuration later does not affect running instances. When a detach key is
+set and the prefix is not `ctrl-z`, pressing **Ctrl-z** suspends the attaching
+client (`fg` resumes it) instead of stopping the sandboxed agent; with
+`none`, Ctrl-z is forwarded to the sandboxed process.
 
 For safety, `--ro` and `--rw` refuse `/`, `$HOME`, ancestors of `$HOME`,
 `/run/user/$UID`, and top-level host directories such as `/tmp`, `/etc` or
@@ -103,7 +104,7 @@ allow_userns = false
 new_session  = "auto"            # "auto", true or false; auto is off now that each instance owns a private terminal
 
 [instances]
-detach_key = "ctrl-b"            # attach prefix: ctrl-a..ctrl-z, or "none" to disable
+detach_key = "ctrl-b"            # attach prefix: ctrl-a..ctrl-z (not ctrl-h/i/j/m), or "none"
 
 [credentials]                    # all off unless you turn them on
 ssh             = false

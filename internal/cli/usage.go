@@ -22,7 +22,8 @@ command instead of an agent.
 Each run is a kandor instance on its own pseudo-terminal, kept alive by a
 detached supervisor: closing the terminal or pressing Ctrl-b d detaches
 and leaves it running. Ctrl-z suspends this command (fg resumes it) without
-pausing the sandbox. 'kandor list' shows the running instances, 'kandor
+pausing the sandbox, unless the detach key is 'none' (then Ctrl-z is
+forwarded to the sandbox). 'kandor list' shows the running instances, 'kandor
 attach [ID]' reattaches (the newest instance when ID is omitted), and
 'kandor kill ID' stops it.
 
@@ -63,8 +64,9 @@ Options:
                           terminal (enables TUI resize)
            --detach, -d        Start the instance and exit instead of attaching;
                           prints the instance id
-      --detach-key KEY    Attach detach key: ctrl-a..ctrl-z or none (default
-                          ctrl-b; also [instances] detach_key in the config)
+      --detach-key KEY    Attach detach key: ctrl-a..ctrl-z (except
+                          ctrl-h/i/j/m) or none (default ctrl-b; also
+                          [instances] detach_key in the config)
       --shell             Run a shell inside the sandbox instead of an agent
       --init-config       Create a commented config file at the standard path
                           (or $KANDOR_CONFIG) and exit; --agent sets

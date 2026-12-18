@@ -36,7 +36,12 @@ func ParsePrefix(s string) (byte, error) {
 	}
 	for _, p := range []string{"ctrl-", "c-"} {
 		if rest, ok := strings.CutPrefix(name, p); ok && len(rest) == 1 && rest[0] >= 'a' && rest[0] <= 'z' {
-			return rest[0] - 'a' + 1, nil
+			b := rest[0] - 'a' + 1
+			switch b {
+			case 0x08, 0x09, 0x0a, 0x0d:
+				return 0, fmt.Errorf("detach key %q is not usable (ctrl-h, ctrl-i, ctrl-j and ctrl-m are terminal keys)", s)
+			}
+			return b, nil
 		}
 	}
 	return 0, fmt.Errorf("invalid detach key %q (use ctrl-a..ctrl-z or none)", s)
@@ -108,10 +113,14 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 	var suspendLocal func() error
 	restore := func() {
 		termMu.Lock()
-		defer termMu.Unlock()
+		var err error
 		if rawOn {
 			rawOn = false
-			_ = pty.SetTermios(inFd, old)
+			err = pty.SetTermios(inFd, old)
+		}
+		termMu.Unlock()
+		if err != nil {
+			fmt.Fprintf(errw, "kandor: warning: cannot restore the terminal: %v (run 'stty sane' or 'reset')\n", err)
 		}
 	}
 	if interactive {

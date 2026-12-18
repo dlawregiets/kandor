@@ -485,11 +485,17 @@ func TestSupervisorLogsUnexpectedExit(t *testing.T) {
 func TestSupervisorInputBackpressureReleasesClient(t *testing.T) {
 	s, done := startSupervisor(t, []string{"/bin/sleep", "30"}, true)
 	conn, _ := attachTo(t, s)
-	if err := instance.WriteFrame(conn, instance.FrameInput, make([]byte, 64*1024)); err != nil {
-		t.Fatalf("write input: %v", err)
-	}
+	go func() {
+		payload := make([]byte, 1<<20)
+		for range 16 {
+			if instance.WriteFrame(conn, instance.FrameInput, payload) != nil {
+				return
+			}
+		}
+	}()
+	time.Sleep(500 * time.Millisecond)
 	_ = conn.Close()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(8 * time.Second)
 	for {
 		s.mu.Lock()
 		remaining := len(s.clients)
@@ -568,4 +574,55 @@ func TestSupervisorDoesNotLogAttachedFailure(t *testing.T) {
 	if data, err := os.ReadFile(logPath); err == nil && strings.Contains(string(data), "secret") {
 		t.Errorf("log contains attached output: %q", data)
 	}
+}
+
+func TestSupervisorLogsExitAfterDetach(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "instances.log")
+	s, done := startSupervisorReq(t, Request{
+		Argv:    []string{"/bin/sh", "-c", "sleep 1; printf failed >&2; exit 7"},
+		LogPath: logPath,
+	})
+	conn, _ := attachTo(t, s)
+	_ = conn.Close()
+	select {
+	case <-done:
+	case <-time.After(8 * time.Second):
+		t.Fatal("supervisor did not exit")
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "exited with code 7") || !strings.Contains(string(data), "failed") {
+		t.Errorf("log = %q, want code and output after detach", data)
+	}
+}
+
+// Input sent after the initial piped EOF closed stdin must detach with a
+// message instead of silently discarding keystrokes.
+func TestSupervisorReportsClosedStdinInput(t *testing.T) {
+	s, done := startSupervisorReq(t, Request{
+		Argv:     []string{"/bin/sleep", "30"},
+		Tty:      false,
+		StdinEOF: true,
+	})
+	conn, br := attachTo(t, s)
+	if err := instance.WriteFrame(conn, instance.FrameInput, []byte("x")); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	for {
+		typ, payload, err := instance.ReadFrame(br)
+		if err != nil {
+			t.Fatalf("read frame: %v", err)
+		}
+		if typ == instance.FrameDetach {
+			if !strings.Contains(string(payload), "stdin") {
+				t.Errorf("detach payload = %q, want stdin message", payload)
+			}
+			break
+		}
+	}
+	killInstance(t, s)
+	waitExit(t, done, 0)
 }

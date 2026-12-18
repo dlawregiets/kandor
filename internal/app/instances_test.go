@@ -1,13 +1,18 @@
 package app
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/dlawregiets/kandor/internal/cli"
 	"github.com/dlawregiets/kandor/internal/instance"
 	"github.com/dlawregiets/kandor/internal/pty"
 )
@@ -96,5 +101,95 @@ func TestInitialTerminalSizeRequiresStdoutTerminal(t *testing.T) {
 	}
 	if _, _, tty := initialTerminalSize(slave, slave); !tty {
 		t.Error("terminal stdout not reported interactive")
+	}
+}
+
+func TestAttachUsesRecordedDetachKey(t *testing.T) {
+	configFile(t, "[instances]\ndetach_key = \"ctrl-x\"\n")
+	run := t.TempDir()
+	t.Setenv("XDG_RUNTIME_DIR", run)
+	dir := instance.Dir(run, os.Getuid())
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	id := "abc123"
+	sock := instance.SocketPath(dir, id)
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	start, err := instance.ProcessStart(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := instance.Save(dir, instance.Info{
+		ID: id, PID: os.Getpid(), PIDStart: start, Socket: sock, DetachKey: "ctrl-a",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inputs := make(chan string, 8)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		br := bufio.NewReader(conn)
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		var ctl instance.Control
+		if json.Unmarshal(line, &ctl) != nil || ctl.Cmd != "attach" {
+			return
+		}
+		if _, err := conn.Write([]byte("{\"ok\":true}\n")); err != nil {
+			return
+		}
+		for {
+			typ, payload, err := instance.ReadFrame(br)
+			if err != nil {
+				return
+			}
+			if typ == instance.FrameInput {
+				inputs <- string(payload)
+			}
+		}
+	}()
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { master.Close(); slave.Close() })
+	go func() { _, _ = io.Copy(io.Discard, master) }()
+	code := make(chan int, 1)
+	go func() {
+		var errs strings.Builder
+		code <- runCommand(cli.Request{Command: "attach", Instance: id}, slave, slave, &errs)
+	}()
+	if _, err := master.Write([]byte("z")); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-inputs; got != "z" {
+		t.Fatalf("input = %q, want z", got)
+	}
+	// The recorded ctrl-a prefix wins: ctrl-x from the config is literal input.
+	if _, err := master.Write([]byte("\x18")); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-inputs; got != "\x18" {
+		t.Fatalf("input = %q, want literal ctrl-x", got)
+	}
+	if _, err := master.Write([]byte("\x01d")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case c := <-code:
+		if c != 0 {
+			t.Errorf("attach exit = %d, want 0", c)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("attach did not detach with the recorded key")
 	}
 }

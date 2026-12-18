@@ -81,6 +81,10 @@ func TestParsePrefix(t *testing.T) {
 		{"none", 0, false},
 		{"off", 0, false},
 		{"ctrl-1", 0, true},
+		{"ctrl-h", 0, true},
+		{"ctrl-i", 0, true},
+		{"ctrl-j", 0, true},
+		{"ctrl-m", 0, true},
 		{"bogus", 0, true},
 	} {
 		got, err := ParsePrefix(c.in)

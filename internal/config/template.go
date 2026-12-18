@@ -36,7 +36,7 @@ const template = `# kandor configuration file
 # new_session  = "auto"  # true or false: detach from the instance's private terminal (auto is off; may stop resizing)
 
 # [instances]
-# detach_key = "ctrl-b"  # attach detach prefix (ctrl-a..ctrl-z), or "none" to disable
+# detach_key = "ctrl-b"  # attach detach prefix (ctrl-a..ctrl-z, not h/i/j/m), or "none"
 
 # [credentials]  # all off unless you turn them on
 # ssh             = false  # mount ~/.ssh read-only

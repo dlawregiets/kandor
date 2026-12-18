@@ -21,12 +21,16 @@ func Open() (master, slave *os.File, err error) {
 		return nil, nil, err
 	}
 	var unlock int32
-	if err := ioctl(m.Fd(), syscall.TIOCSPTLCK, unsafe.Pointer(&unlock)); err != nil {
+	if err := Control(m, func(fd uintptr) error {
+		return ioctl(fd, syscall.TIOCSPTLCK, unsafe.Pointer(&unlock))
+	}); err != nil {
 		m.Close()
 		return nil, nil, err
 	}
 	var n uint32
-	if err := ioctl(m.Fd(), syscall.TIOCGPTN, unsafe.Pointer(&n)); err != nil {
+	if err := Control(m, func(fd uintptr) error {
+		return ioctl(fd, syscall.TIOCGPTN, unsafe.Pointer(&n))
+	}); err != nil {
 		m.Close()
 		return nil, nil, err
 	}
@@ -36,6 +40,20 @@ func Open() (master, slave *os.File, err error) {
 		return nil, nil, err
 	}
 	return m, s, nil
+}
+
+// Control invokes fn with f's descriptor without calling Fd, which would
+// switch the file to blocking mode and disable runtime poller deadlines.
+func Control(f *os.File, fn func(fd uintptr) error) error {
+	rc, err := f.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var ferr error
+	if err := rc.Control(func(fd uintptr) { ferr = fn(fd) }); err != nil {
+		return err
+	}
+	return ferr
 }
 
 func ioctl(fd, req uintptr, arg unsafe.Pointer) error {

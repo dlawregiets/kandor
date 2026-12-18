@@ -161,8 +161,13 @@ func launch(req Request) (_ *supervisor, err error) {
 	}
 	cleanup = append(cleanup, func() { master.Close() })
 
+	setWinsize := func() error {
+		return pty.Control(master, func(fd uintptr) error {
+			return pty.SetWinsize(fd, req.Rows, req.Cols)
+		})
+	}
 	if req.Tty {
-		if err := pty.SetWinsize(master.Fd(), req.Rows, req.Cols); err != nil {
+		if err := setWinsize(); err != nil {
 			slave.Close()
 			return nil, err
 		}
@@ -171,7 +176,7 @@ func launch(req Request) (_ *supervisor, err error) {
 			slave.Close()
 			return nil, err
 		}
-		_ = pty.SetWinsize(master.Fd(), req.Rows, req.Cols)
+		_ = setWinsize()
 	}
 	if err := os.Chmod(sock, 0o600); err != nil {
 		slave.Close()
@@ -440,10 +445,15 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 				continue
 			}
 			if s.stdin != nil {
-				writeAll(s.stdin, payload)
+				if err := writeAll(s.stdin, payload); err != nil {
+					s.detachClient(c, "stdin is closed; input cannot be delivered")
+					return
+				}
 				continue
 			}
-			writeAll(s.master, payload)
+			if err := writeAll(s.master, payload); err != nil {
+				continue
+			}
 			last := payload[len(payload)-1]
 			s.mu.Lock()
 			s.emptyLine = last == '\n' || last == '\r'
@@ -467,13 +477,16 @@ func applyWinsize(master *os.File, rows, cols uint16) {
 	if cols == 0 {
 		cols = 80
 	}
-	oldRows, oldCols, ok := pty.GetWinsize(master.Fd())
-	if err := pty.SetWinsize(master.Fd(), rows, cols); err != nil {
-		return
-	}
-	if ok && oldRows == rows && oldCols == cols {
-		_ = pty.SignalForeground(master.Fd(), syscall.SIGWINCH)
-	}
+	_ = pty.Control(master, func(fd uintptr) error {
+		oldRows, oldCols, ok := pty.GetWinsize(fd)
+		if err := pty.SetWinsize(fd, rows, cols); err != nil {
+			return err
+		}
+		if ok && oldRows == rows && oldCols == cols {
+			_ = pty.SignalForeground(fd, syscall.SIGWINCH)
+		}
+		return nil
+	})
 }
 
 // deliverEOF delivers EOF to the child's stdin, once: closing the pipe for
@@ -487,7 +500,7 @@ func (s *supervisor) deliverEOF() {
 			return
 		}
 		eof := byte(0x04)
-		if t, err := pty.GetTermios(s.master.Fd()); err == nil && t.Cc[syscall.VEOF] != 0 {
+		if t, err := fileTermios(s.master); err == nil && t.Cc[syscall.VEOF] != 0 {
 			eof = t.Cc[syscall.VEOF]
 		}
 		s.mu.Lock()
@@ -499,22 +512,37 @@ func (s *supervisor) deliverEOF() {
 		if !empty {
 			buf = append(buf, eof)
 		}
-		writeAll(s.master, buf)
+		_ = writeAll(s.master, buf)
 	})
 }
 
 // writeAll writes input to the child with a deadline so a full pty or pipe
 // cannot wedge the attach handler and hide a client disconnect.
-func writeAll(f *os.File, p []byte) {
-	_ = f.SetWriteDeadline(time.Now().Add(flushTimeout))
+func fileTermios(f *os.File) (syscall.Termios, error) {
+	var t syscall.Termios
+	err := pty.Control(f, func(fd uintptr) (err error) {
+		t, err = pty.GetTermios(fd)
+		return err
+	})
+	return t, err
+}
+
+func writeAll(f *os.File, p []byte) error {
+	if err := f.SetWriteDeadline(time.Now().Add(flushTimeout)); err != nil {
+		return err
+	}
 	defer func() { _ = f.SetWriteDeadline(time.Time{}) }()
 	for len(p) > 0 {
 		n, err := f.Write(p)
-		if err != nil || n == 0 {
-			return
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrShortWrite
 		}
 		p = p[n:]
 	}
+	return nil
 }
 
 func (s *supervisor) writeLoop(c *client) {
@@ -557,6 +585,16 @@ func (s *supervisor) removeClient(c *client) {
 // retireClientLocked moves a slow client out of the active set.  Its writer
 // drains the queued frames, sends FrameDetach, and closes the connection.
 func (s *supervisor) retireClientLocked(c *client) {
+	s.detachClientLocked(c, "output queue full")
+}
+
+func (s *supervisor) detachClient(c *client, msg string) {
+	s.mu.Lock()
+	s.detachClientLocked(c, msg)
+	s.mu.Unlock()
+}
+
+func (s *supervisor) detachClientLocked(c *client, msg string) {
 	if _, ok := s.clients[c]; !ok || c.detach != nil {
 		return
 	}
@@ -565,7 +603,7 @@ func (s *supervisor) retireClientLocked(c *client) {
 		s.retiring = make(map[*client]struct{})
 	}
 	s.retiring[c] = struct{}{}
-	c.detach = []byte("output queue full")
+	c.detach = []byte(msg)
 	close(c.out)
 }
 
@@ -723,13 +761,7 @@ func (s *supervisor) run() int {
 	}
 	snapshot := append([]byte(nil), s.scrollback...)
 	s.mu.Unlock()
-	attached := false
-	select {
-	case <-s.attachedCh:
-		attached = true
-	default:
-	}
-	if code != 0 && !shuttingDown && !attached {
+	if code != 0 && !shuttingDown && len(clients) == 0 && len(retiring) == 0 {
 		logExit(s.req.LogPath, s.id, code, snapshot)
 	}
 
