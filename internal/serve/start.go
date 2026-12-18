@@ -23,15 +23,12 @@ const Arg = "__serve"
 // instance. The command line and sandbox environment are built by the
 // foreground process so planning happens once.
 type Request struct {
-	Argv      []string `json:"argv"`
-	Env       []string `json:"env"`
-	Project   string   `json:"project"`
-	Dir       string   `json:"dir,omitempty"`
-	Agent     string   `json:"agent"`
-	DetachKey string   `json:"detach_key,omitempty"`
-	// StdinEOF closes a non-interactive instance's stdin pipe right after it
-	// starts, so a detached command never waits forever on stdin.
-	StdinEOF    bool             `json:"stdin_eof,omitempty"`
+	Argv        []string         `json:"argv"`
+	Env         []string         `json:"env"`
+	Project     string           `json:"project"`
+	Dir         string           `json:"dir,omitempty"`
+	Agent       string           `json:"agent"`
+	DetachKey   string           `json:"detach_key,omitempty"`
 	InstanceDir string           `json:"instance_dir"`
 	Cleanup     []string         `json:"cleanup,omitempty"`
 	Git         sandbox.GitState `json:"git"`
@@ -51,7 +48,8 @@ type Response struct {
 }
 
 // openSupervisorLog returns the file that receives the detached supervisor's
-// stderr, falling back to /dev/null only when no log path is configured.
+// stderr, or /dev/null when no log path is configured.  Start falls back to
+// /dev/null when the path cannot be opened.
 func openSupervisorLog(path string) (*os.File, error) {
 	if path == "" {
 		return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
@@ -92,29 +90,32 @@ func Start(req Request) (Response, error) {
 		reqW.Close()
 		return Response{}, err
 	}
-	stderr, err := openSupervisorLog(req.LogPath)
+	logf, err := openSupervisorLog(req.LogPath)
 	if err != nil {
-		reqR.Close()
-		reqW.Close()
-		respR.Close()
-		respW.Close()
-		return Response{}, err
+		// The log is diagnostic: an unwritable state directory must not stop
+		// every instance from starting.
+		logf, _ = os.OpenFile(os.DevNull, os.O_WRONLY, 0)
 	}
-
 	cmd := exec.Command(exe, Arg)
 	// The process title makes detached supervisors identifiable with ps and
 	// tmux, the same way the foreground wrapper names itself.
 	cmd.Args[0] = "kandor:" + filepath.Base(req.Project)
 	cmd.Stdin = reqR
 	cmd.Stdout = respW
-	cmd.Stderr = stderr
+	// A nil logf leaves cmd.Stderr unset, which os/exec treats as /dev/null;
+	// a typed nil *os.File would not be nil as an interface.
+	if logf != nil {
+		cmd.Stderr = logf
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Env = withoutTitle(os.Environ())
 
 	err = cmd.Start()
 	reqR.Close()
 	respW.Close()
-	stderr.Close()
+	if logf != nil {
+		logf.Close()
+	}
 	if err != nil {
 		reqW.Close()
 		respR.Close()

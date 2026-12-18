@@ -288,6 +288,34 @@ func TestMainDetachedRedirectedStdoutKeepsTerminalStdin(t *testing.T) {
 	}
 }
 
+// A detached instance started from a script gets a pseudo-terminal too: a
+// stdin pipe closed at launch would make later attach input undeliverable.
+func TestMainDetachedNonTerminalStdinStillInteractive(t *testing.T) {
+	configFile(t, "")
+	setupInstanceTestEnv(t)
+	project, _ := filepath.EvalSymlinks(t.TempDir())
+	if err := os.WriteFile(config.ProjectPath(project), []byte("unsandboxed = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errs bytes.Buffer
+	code := run([]string{"-C", project, "--detach", "exec", "--", "/bin/sh", "-c",
+		"if [ -t 0 ]; then echo tty; else echo pipe; fi"}, strings.NewReader(""), &out, &errs)
+	if code != 0 {
+		t.Fatalf("detach code = %d, stderr = %q", code, errs.String())
+	}
+	id := strings.TrimSpace(out.String())
+	if id == "" {
+		t.Fatalf("detach printed no id: %q, stderr = %q", out.String(), errs.String())
+	}
+	code, attached, errs2 := call(t, "attach", id)
+	if code != 0 {
+		t.Fatalf("attach code = %d, stderr = %q", code, errs2)
+	}
+	if got := strings.TrimSpace(attached); got != "tty" {
+		t.Errorf("detached child stdin = %q, want tty", got)
+	}
+}
+
 func TestWritableMounts(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	a, b, link := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "link")

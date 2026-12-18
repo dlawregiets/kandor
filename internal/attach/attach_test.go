@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dlawregiets/kandor/internal/instance"
+	"github.com/dlawregiets/kandor/internal/pty"
 )
 
 func startFake(t *testing.T, handle func(conn net.Conn, ctl instance.Control)) (string, <-chan struct{}) {
@@ -105,6 +107,83 @@ func TestKill(t *testing.T) {
 		t.Fatal(err)
 	}
 	<-done
+}
+
+// A supervisor that never confirms the stop must not block kill forever.
+func TestKillTimesOut(t *testing.T) {
+	old := killWait
+	killWait = 200 * time.Millisecond
+	t.Cleanup(func() { killWait = old })
+	hold := make(chan struct{})
+	// The fake keeps the connection open, so only the deadline ends the wait.
+	time.AfterFunc(5*killWait, func() { close(hold) })
+	sock, done := startFake(t, func(net.Conn, instance.Control) { <-hold })
+	start := time.Now()
+	err := Kill(sock)
+	waited := time.Since(start)
+	<-done
+	if err == nil || !strings.Contains(err.Error(), "did not confirm the stop") {
+		t.Fatalf("Kill = %v, want a confirmation timeout", err)
+	}
+	if waited > 3*killWait {
+		t.Errorf("Kill waited %v, want the killWait deadline", waited)
+	}
+}
+
+// Ctrl-z must not stop an attach client that no shell job can resume, such as
+// one kandor brain started.
+func TestAttachSuspendDisabledByEnv(t *testing.T) {
+	t.Setenv("KANDOR_NO_SUSPEND", "1")
+	sock, done := startFake(t, func(conn net.Conn, _ instance.Control) {
+		_, _ = conn.Write([]byte("{\"ok\":true}\n"))
+		br := bufio.NewReader(conn)
+		for {
+			if _, _, err := instance.ReadFrame(br); err != nil {
+				return
+			}
+		}
+	})
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { master.Close(); slave.Close() })
+	// The notice the client writes to the terminal appears on the master.
+	typed := make(chan string, 1)
+	go func() {
+		var seen strings.Builder
+		buf := make([]byte, 1024)
+		for {
+			n, err := master.Read(buf)
+			seen.Write(buf[:n])
+			if strings.Contains(seen.String(), "suspend is off") {
+				typed <- seen.String()
+				return
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_, _ = master.Write([]byte{0x1a}) // Ctrl-z
+		time.Sleep(100 * time.Millisecond)
+		_, _ = master.Write([]byte{0x02, 'd'}) // the default detach key
+	}()
+	var errs bytes.Buffer
+	if code, err := Run(sock, DefaultPrefix, slave, slave, &errs); err != nil || code != 0 {
+		t.Fatalf("Run = %d, %v", code, err)
+	}
+	<-done
+	select {
+	case s := <-typed:
+		if !strings.Contains(s, "kandor: Ctrl-z suspend is off inside kandor brain; use the detach key") {
+			t.Errorf("terminal output = %q", s)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("no suspend notice reached the terminal")
+	}
 }
 
 func TestAttachDetachFrame(t *testing.T) {

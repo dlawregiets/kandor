@@ -83,8 +83,8 @@ type supervisor struct {
 	exit     *instance.Exit
 
 	// stdin is the write end of a non-interactive instance's stdin pipe
-	// (nil for an interactive one, which reads its pseudo-terminal); closing
-	// it delivers EOF, once.  emptyLine tracks whether the terminal input
+	// (nil for an interactive one, which reads its pseudo-terminal); only
+	// closing it is one-shot.  emptyLine tracks whether the terminal input
 	// line is complete, for the pty VEOF path.
 	stdin       *os.File
 	stdinMu     sync.Once
@@ -298,9 +298,6 @@ func launch(req Request) (_ *supervisor, err error) {
 	go s.pump()
 	signal.Notify(s.sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	go s.accept()
-	if req.StdinEOF {
-		s.deliverEOF()
-	}
 	return s, nil
 }
 
@@ -564,40 +561,41 @@ func applyWinsize(master *os.File, rows, cols uint16) {
 	})
 }
 
-// deliverEOF delivers EOF to the child's stdin, once: closing the pipe for
-// a non-interactive instance, or writing the terminal's VEOF character for
-// an interactive one (the terminal has no half-close). A piped command such
-// as `cat` then sees EOF and exits instead of hanging.
 func (s *supervisor) stdinIsClosed() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.stdinClosed
 }
 
+// deliverEOF delivers EOF to the child's stdin: closing the pipe for a
+// non-interactive instance, once, or writing the terminal's VEOF character
+// for an interactive one (the terminal has no half-close).  A terminal's
+// VEOF is not sticky, so every frame needs its own write.  A piped command
+// such as `cat` then sees EOF and exits instead of hanging.
 func (s *supervisor) deliverEOF() {
-	s.stdinMu.Do(func() {
-		if s.stdin != nil {
+	if s.stdin != nil {
+		s.stdinMu.Do(func() {
 			s.mu.Lock()
 			s.stdinClosed = true
 			s.mu.Unlock()
 			_ = s.stdin.Close()
-			return
-		}
-		eof := byte(0x04)
-		if t, err := fileTermios(s.master); err == nil && t.Cc[syscall.VEOF] != 0 {
-			eof = t.Cc[syscall.VEOF]
-		}
-		s.mu.Lock()
-		empty := s.emptyLine
-		s.mu.Unlock()
-		// On an empty line one VEOF makes read return 0. With a partial line
-		// pending the first delivers the line and the second ends the read.
-		buf := []byte{eof}
-		if !empty {
-			buf = append(buf, eof)
-		}
-		_ = writeAll(s.master, buf)
-	})
+		})
+		return
+	}
+	eof := byte(0x04)
+	if t, err := fileTermios(s.master); err == nil && t.Cc[syscall.VEOF] != 0 {
+		eof = t.Cc[syscall.VEOF]
+	}
+	s.mu.Lock()
+	empty := s.emptyLine
+	s.mu.Unlock()
+	// On an empty line one VEOF makes read return 0. With a partial line
+	// pending the first delivers the line and the second ends the read.
+	buf := []byte{eof}
+	if !empty {
+		buf = append(buf, eof)
+	}
+	_ = writeAll(s.master, buf)
 }
 
 // writeAll writes input to the child with a deadline so a full pty or pipe

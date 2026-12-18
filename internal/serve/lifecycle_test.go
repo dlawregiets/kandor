@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/dlawregiets/kandor/internal/instance"
+	"github.com/dlawregiets/kandor/internal/pty"
 )
 
 // startSupervisor launches a supervisor for argv in a temporary instance
@@ -373,16 +375,35 @@ func TestSupervisorTTYPipedEOF(t *testing.T) {
 	}
 }
 
-// A detached instance started without a terminal must see EOF on stdin
-// instead of keeping its pipe open forever.
-func TestSupervisorStdinEOFForDetachedInstance(t *testing.T) {
-	s, done := startSupervisorReq(t, Request{Argv: []string{"/bin/cat"}, Tty: false, StdinEOF: true})
-	_, br := attachTo(t, s)
-	_, ex := readUntilExit(t, br)
-	if ex.Code != 0 {
-		t.Errorf("exit code = %d, want 0: cat did not see EOF", ex.Code)
+// Terminal VEOF is not sticky, so an interactive instance must get a fresh
+// one for every FrameEOF; only the pipe close is one-shot.
+func TestDeliverEOFForTTYIsRepeatable(t *testing.T) {
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
 	}
-	waitExit(t, done, 0)
+	defer master.Close()
+	defer slave.Close()
+	if _, err := pty.Raw(slave.Fd()); err != nil {
+		t.Fatal(err)
+	}
+	s := &supervisor{master: master, emptyLine: true}
+	s.deliverEOF()
+	s.deliverEOF()
+	got := make(chan []byte, 1)
+	go func() {
+		b := make([]byte, 2)
+		_, _ = io.ReadFull(slave, b)
+		got <- b
+	}()
+	select {
+	case b := <-got:
+		if b[0] != 0x04 || b[1] != 0x04 {
+			t.Errorf("VEOF bytes = %v, want two 0x04 writes", b)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the second VEOF was not delivered")
+	}
 }
 
 func TestWriteSharedPID(t *testing.T) {
@@ -731,15 +752,17 @@ func TestSupervisorLogsExitAfterDetach(t *testing.T) {
 	}
 }
 
-// Input sent after the initial piped EOF closed stdin must detach with a
-// message instead of silently discarding keystrokes.
+// Input sent after an EOF closed stdin must detach with a message instead of
+// silently discarding keystrokes.
 func TestSupervisorReportsClosedStdinInput(t *testing.T) {
 	s, done := startSupervisorReq(t, Request{
-		Argv:     []string{"/bin/sleep", "30"},
-		Tty:      false,
-		StdinEOF: true,
+		Argv: []string{"/bin/sleep", "30"},
+		Tty:  false,
 	})
 	conn, br := attachTo(t, s)
+	if err := instance.WriteFrame(conn, instance.FrameEOF, nil); err != nil {
+		t.Fatalf("write eof: %v", err)
+	}
 	if err := instance.WriteFrame(conn, instance.FrameInput, []byte("x")); err != nil {
 		t.Fatalf("write input: %v", err)
 	}

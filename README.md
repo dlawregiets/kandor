@@ -179,11 +179,24 @@ kandor --detach              # start and print the instance id
 kandor list                  # running instances (alias: ls)
 kandor attach [ID]           # attach to one (alias: at; newest when ID is omitted)
 kandor kill ID               # stop the sandbox and its supervisor
+kandor brain                 # TUI to list, create and attach to instances
 ```
+
+`kandor brain` is a host-side terminal UI: it lists the running instances,
+creates a new one from a directory you pick, and attaches to an instance.
+When the picked directory has no `.kandor.toml`, the brain offers to run
+`kandor --init-project` for it. Detaching from an instance that was attached
+to from the brain returns to the brain instead of the shell. The brain runs
+on the host, never inside a sandbox, and stops with an error when started
+inside one. An instance started with `--detach` always gets a
+pseudo-terminal, so attaching to it later works the same as attaching to a
+foreground run.
 
 Detaching with the detach key prints a notice. **Ctrl-z** while attached
 suspends the `kandor attach` client and returns to your shell (`fg` resumes
-it); it does not pause the agent. When the detach key is disabled with
+it); it does not pause the agent. Inside `kandor brain` there is no shell
+job to resume it, so Ctrl-z prints a notice and keeps the client attached.
+When the detach key is disabled with
 `none`, Ctrl-z is forwarded to the sandboxed process instead. The instance
 disappears when the agent exits; its exit status is returned to whoever is
 attached then.

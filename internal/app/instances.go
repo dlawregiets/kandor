@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/dlawregiets/kandor/internal/attach"
+	"github.com/dlawregiets/kandor/internal/brain"
 	"github.com/dlawregiets/kandor/internal/cli"
 	"github.com/dlawregiets/kandor/internal/instance"
 	"github.com/dlawregiets/kandor/internal/paths"
@@ -123,6 +124,8 @@ func runCommand(pre cli.Request, stdin io.Reader, stdout, stderr io.Writer) int 
 			return o.fail(err)
 		}
 		return code
+	case "brain":
+		return brain.Run(dir, stdin, stdout, stderr)
 	case "kill":
 		if pre.Instance == "" {
 			return o.fail(errors.New("kill requires an instance id"))
