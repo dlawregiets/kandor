@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -51,10 +52,12 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 	var inFd uintptr
 	rows, cols := uint16(0), uint16(0)
 	if f, ok := in.(*os.File); ok && pty.IsTerminal(f.Fd()) {
-		interactive = true
-		inFd = f.Fd()
-		if r, c, ok := pty.GetWinsize(inFd); ok {
-			rows, cols = r, c
+		if outf, ok := out.(*os.File); ok && pty.IsTerminal(outf.Fd()) {
+			interactive = true
+			inFd = f.Fd()
+			if r, c, ok := pty.GetWinsize(inFd); ok {
+				rows, cols = r, c
+			}
 		}
 	}
 
@@ -100,6 +103,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 	}
 
 	var termMu sync.Mutex
+	var suspended atomic.Bool
 	var old syscall.Termios
 	rawOn := false
 	var suspendLocal func() error
@@ -134,14 +138,18 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 				}
 				rawOn = false
 			}
+			suspended.Store(true)
+			termMu.Unlock()
 			runtime.LockOSThread()
 			killErr := syscall.Tgkill(os.Getpid(), syscall.Gettid(), syscall.SIGTSTP)
 			runtime.UnlockOSThread()
 			newOld, rawErr := pty.Raw(inFd)
+			termMu.Lock()
 			if rawErr == nil {
 				old = newOld
 				rawOn = true
 			}
+			suspended.Store(false)
 			termMu.Unlock()
 			if rawErr != nil {
 				return fmt.Errorf("cannot switch the terminal back to raw mode: %w", rawErr)
@@ -194,7 +202,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 						switch {
 						case ev.ctrl != 0:
 							isPrefix := detachPrefix != 0 && ev.ctrl == detachPrefix
-							isSuspend := ev.ctrl == 0x1a && detachPrefix != 0x1a
+							isSuspend := ev.ctrl == 0x1a && detachPrefix != 0 && detachPrefix != 0x1a
 							if ev.release {
 								if isPrefix || isSuspend || prefix {
 									continue
@@ -272,7 +280,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 								case detachPrefix != 0 && prefix && b == detachPrefix:
 									pending = append(pending, b)
 									prefix = false
-								case b == 0x1a && detachPrefix != 0x1a:
+								case b == 0x1a && detachPrefix != 0 && detachPrefix != 0x1a:
 									if !flush() {
 										return
 									}
@@ -363,6 +371,10 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		switch typ {
 		case instance.FrameOutput:
 			termMu.Lock()
+			if suspended.Load() {
+				termMu.Unlock()
+				continue
+			}
 			err := writeAll(out, payload)
 			termMu.Unlock()
 			if err != nil {

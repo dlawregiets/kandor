@@ -41,13 +41,10 @@ func initialTerminalSize(stdin io.Reader, stdout io.Writer) (rows, cols uint16, 
 	rows, cols = 24, 80
 	out, _ := stdout.(*os.File)
 	in, ok := stdin.(*os.File)
-	if !ok || !pty.IsTerminal(in.Fd()) {
+	if !ok || !pty.IsTerminal(in.Fd()) || out == nil || !pty.IsTerminal(out.Fd()) {
 		return rows, cols, false
 	}
 	for _, f := range []*os.File{out, in} {
-		if f == nil {
-			continue
-		}
 		if r, c, ok := pty.GetWinsize(f.Fd()); ok {
 			return r, c, true
 		}

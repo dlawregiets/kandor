@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dlawregiets/kandor/internal/instance"
+	"github.com/dlawregiets/kandor/internal/pty"
 )
 
 func TestCommandListEmpty(t *testing.T) {
@@ -83,5 +85,20 @@ func TestDetachPrefix(t *testing.T) {
 	configFile(t, "[sandbox]\nnope = 1\n")
 	if _, err := detachPrefix(instance.Info{}); err == nil {
 		t.Error("an invalid config file was not reported")
+	}
+}
+
+func TestInitialTerminalSizeRequiresStdoutTerminal(t *testing.T) {
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	defer slave.Close()
+	if _, _, tty := initialTerminalSize(slave, &bytes.Buffer{}); tty {
+		t.Error("piped stdout reported interactive")
+	}
+	if _, _, tty := initialTerminalSize(slave, slave); !tty {
+		t.Error("terminal stdout not reported interactive")
 	}
 }

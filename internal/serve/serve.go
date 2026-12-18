@@ -211,6 +211,7 @@ func launch(req Request) (_ *supervisor, err error) {
 
 	pidStart, err := instance.ProcessStart(os.Getpid())
 	if err != nil {
+		slave.Close()
 		return nil, fmt.Errorf("cannot determine the supervisor process start: %w", err)
 	}
 	info := instance.Info{
@@ -234,6 +235,7 @@ func launch(req Request) (_ *supervisor, err error) {
 
 	if req.SharedPID != "" {
 		if err := writeSharedPID(req.SharedPID); err != nil {
+			slave.Close()
 			return nil, fmt.Errorf("cannot write the shared profile PID file: %w", err)
 		}
 	}
@@ -731,7 +733,9 @@ func (s *supervisor) run() int {
 		_ = c.conn.Close()
 	}
 	close(s.finishedCh)
-	waitFor(&s.handlers, flushTimeout)
+	// Wait for handlers that are still replaying scrollback to a finished
+	// instance; timing out here truncates their replay and drops the exit code.
+	s.handlers.Wait()
 	s.deliverEOF()
 	s.master.Close()
 	return 0

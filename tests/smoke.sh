@@ -291,7 +291,7 @@ check "kandor kill stops the sandbox" "! pgrep -xf 'sleep 4127' >/dev/null"
 
 # Signals to the attach client detach it; the instance keeps running.
 bid=$($kandor -C "$tmp/project" --detach --shell -- -c 'exec sleep 4126' 2>/dev/null)
-$kandor attach "$bid" >/dev/null 2>&1 &
+$kandor attach "$bid" </dev/null >/dev/null 2>&1 &
 apid=$!
 sleep 1
 kill -TERM "$apid"; wait "$apid"; status=$?

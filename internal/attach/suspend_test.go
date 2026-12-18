@@ -206,3 +206,84 @@ func TestAttachSuspendsOnCtrlZ(t *testing.T) {
 		t.Errorf("attach exit status = %v", ws)
 	}
 }
+
+// With the detach key disabled, Ctrl-z must reach the sandboxed process
+// instead of suspending the attach client.
+func TestAttachForwardsCtrlZWithNoDetachPrefix(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	connDone := make(chan struct{})
+	t.Cleanup(func() { _ = ln.Close(); <-connDone })
+	got := make(chan string, 4)
+	go func() {
+		defer close(connDone)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		br := bufio.NewReader(conn)
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		var ctl instance.Control
+		if json.Unmarshal(line, &ctl) != nil || ctl.Cmd != "attach" {
+			return
+		}
+		if _, err := conn.Write([]byte("{\"ok\":true}\n")); err != nil {
+			return
+		}
+		for {
+			typ, payload, err := instance.ReadFrame(br)
+			if err != nil {
+				return
+			}
+			if typ == instance.FrameInput {
+				got <- string(payload)
+			}
+		}
+	}()
+
+	master, slave, err := pty.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { master.Close(); slave.Close() })
+	go func() { _, _ = io.Copy(io.Discard, master) }()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperAttachProcess$")
+	cmd.Env = append(os.Environ(), "KANDOR_ATTACH_HELPER=1", "KANDOR_ATTACH_PREFIX=none", "KANDOR_ATTACH_SOCK="+sock)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+	})
+	expect := func(want string) {
+		t.Helper()
+		select {
+		case p := <-got:
+			if p != want {
+				t.Fatalf("input = %q, want %q", p, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for input %q", want)
+		}
+	}
+	if _, err := master.Write([]byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	expect("a")
+	for _, seq := range []string{"\x1a", "\x1b[122;5u"} {
+		if _, err := master.Write([]byte(seq)); err != nil {
+			t.Fatal(err)
+		}
+		expect(seq)
+	}
+}
