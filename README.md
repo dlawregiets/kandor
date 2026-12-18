@@ -185,8 +185,8 @@ Detaching with the detach key prints a notice. **Ctrl-z** while attached
 suspends the `kandor attach` client and returns to your shell (`fg` resumes
 it); it does not pause the agent. The instance disappears when the agent
 exits; its exit status is returned to whoever is attached then.
-Audit warnings raised while no client is attached go to
-`$XDG_STATE_HOME/kandor/instances.log`.
+Audit warnings and unexpected non-zero exits while no client is attached go
+to `$XDG_STATE_HOME/kandor/instances.log`.
 
 Options and arguments are passed to the agent after the first positional
 argument or after `--`. A positional directory is used as the project

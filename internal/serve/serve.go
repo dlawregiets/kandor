@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -627,8 +628,8 @@ func waitFor(wg *sync.WaitGroup, d time.Duration) {
 	}
 }
 
-func logWarnings(path, id string, warnings []string) {
-	if path == "" || len(warnings) == 0 {
+func appendLog(path, id, format string, args ...any) {
+	if path == "" {
 		return
 	}
 	if os.MkdirAll(filepath.Dir(path), 0o700) != nil {
@@ -639,9 +640,28 @@ func logWarnings(path, id string, warnings []string) {
 		return
 	}
 	defer f.Close()
+	_, _ = fmt.Fprintf(f, "%s kandor[%s] "+format+"\n", append([]any{time.Now().Format(time.RFC3339), id}, args...)...)
+}
+
+func logWarnings(path, id string, warnings []string) {
 	for _, w := range warnings {
-		_, _ = fmt.Fprintf(f, "%s kandor[%s] warning: %s\n", time.Now().Format(time.RFC3339), id, w)
+		appendLog(path, id, "warning: %s", w)
 	}
+}
+
+// logExit records a failure that happened after the supervisor started.  A
+// detached client is gone, so the scrollback would otherwise be dropped
+// without a trace.
+func logExit(path, id string, code int, output []byte) {
+	const tail = 4096
+	if len(output) > tail {
+		output = output[len(output)-tail:]
+	}
+	if msg := strings.TrimSpace(string(output)); msg != "" {
+		appendLog(path, id, "exited with code %d: %s", code, msg)
+		return
+	}
+	appendLog(path, id, "exited with code %d", code)
 }
 
 func (s *supervisor) run() int {
@@ -695,7 +715,11 @@ func (s *supervisor) run() int {
 		retiring = append(retiring, c)
 		delete(s.retiring, c)
 	}
+	snapshot := append([]byte(nil), s.scrollback...)
 	s.mu.Unlock()
+	if code != 0 && !shuttingDown {
+		logExit(s.req.LogPath, s.id, code, snapshot)
+	}
 
 	// The instance may exit before the launching client connects; keep the
 	// socket and scrollback alive briefly for it. A shutdown (kill or a

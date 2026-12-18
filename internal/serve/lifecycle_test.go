@@ -459,3 +459,23 @@ func TestSupervisorRegistryRecordsDetachKey(t *testing.T) {
 	killInstance(t, s)
 	waitExit(t, done, 0)
 }
+
+func TestSupervisorLogsUnexpectedExit(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "instances.log")
+	_, done := startSupervisorReq(t, Request{
+		Argv:    []string{"/bin/sh", "-c", "printf boom >&2; exit 7"},
+		LogPath: logPath,
+	})
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("supervisor did not exit")
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "exited with code 7") || !strings.Contains(string(data), "boom") {
+		t.Errorf("log = %q, want code and child output", data)
+	}
+}

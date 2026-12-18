@@ -10,7 +10,6 @@ import (
 
 	"github.com/dlawregiets/kandor/internal/attach"
 	"github.com/dlawregiets/kandor/internal/cli"
-	"github.com/dlawregiets/kandor/internal/config"
 	"github.com/dlawregiets/kandor/internal/instance"
 	"github.com/dlawregiets/kandor/internal/paths"
 	"github.com/dlawregiets/kandor/internal/pty"
@@ -66,19 +65,10 @@ func resolveInstance(dir, id string) (instance.Info, error) {
 	return list[0], nil
 }
 
-// detachPrefix returns the attach detach prefix for an instance: the key it
-// recorded when it started, or the user configuration's for an older entry.
+// detachPrefix returns the attach detach prefix recorded when the instance
+// started. Entries from before the key was recorded use the default.
 func detachPrefix(info instance.Info) (byte, error) {
-	if info.DetachKey != "" {
-		return attach.ParsePrefix(info.DetachKey)
-	}
-	key := ""
-	if file, err := config.Load(config.Locate(os.Getenv).TOML); err != nil {
-		return 0, err
-	} else if file != nil {
-		key = file.Instances.DetachKey
-	}
-	return attach.ParsePrefix(key)
+	return attach.ParsePrefix(info.DetachKey)
 }
 
 // runCommand handles kandor list, attach and kill, which need no sandbox

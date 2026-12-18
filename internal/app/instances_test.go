@@ -74,17 +74,13 @@ func TestDetachPrefix(t *testing.T) {
 	if err != nil || prefix != 0x01 {
 		t.Errorf("recorded key: prefix = %v, err = %v, want ctrl-a", prefix, err)
 	}
-	// Entries written before the key was stored fall back to the user file.
+	// Entries written before the key was stored use the default.
 	prefix, err = detachPrefix(instance.Info{})
-	if err != nil || prefix != 0x18 {
-		t.Errorf("fallback key: prefix = %v, err = %v, want ctrl-x", prefix, err)
+	if err != nil || prefix != 0x02 {
+		t.Errorf("default key: prefix = %v, err = %v, want ctrl-b", prefix, err)
 	}
 	if _, err := detachPrefix(instance.Info{DetachKey: "bogus"}); err == nil {
 		t.Error("an invalid recorded key was accepted")
-	}
-	configFile(t, "[sandbox]\nnope = 1\n")
-	if _, err := detachPrefix(instance.Info{}); err == nil {
-		t.Error("an invalid config file was not reported")
 	}
 }
 
