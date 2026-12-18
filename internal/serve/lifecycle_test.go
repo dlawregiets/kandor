@@ -680,10 +680,9 @@ func TestOpenSupervisorLog(t *testing.T) {
 func TestSupervisorWriteLoopDeadlineReleasesClient(t *testing.T) {
 	s, done := startSupervisor(t, []string{"/bin/sh", "-c",
 		"head -c 1000000 /dev/zero | tr '\\0' a; exec sleep 30"}, false)
-	conn, _ := attachTo(t, s)
+	attachTo(t, s)
 	// Do not read from conn: the server's socket buffer fills and its writer
 	// must hit the frame deadline and drop the client.
-	_ = conn
 	deadline := time.Now().Add(6 * time.Second)
 	for {
 		s.mu.Lock()
@@ -704,4 +703,55 @@ func TestSupervisorWriteLoopDeadlineReleasesClient(t *testing.T) {
 	}
 	killInstance(t, s)
 	waitExit(t, done, 0)
+}
+
+// A slow but steady reader must still receive the whole finished-instance
+// replay and exit code; each frame has its own deadline.
+func TestSupervisorFinishedReplaySlowReader(t *testing.T) {
+	const outputSize = 512 << 10
+	s, done := startSupervisor(t, []string{"/bin/sh", "-c",
+		"head -c 524288 /dev/zero | tr '\\0' a"}, false)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s.mu.Lock()
+		finished := s.finished
+		s.mu.Unlock()
+		if finished {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("supervisor did not finish")
+		}
+		runtime.Gosched()
+	}
+	conn, br, reply := attachReply(t, s)
+	t.Cleanup(func() { _ = conn.Close() })
+	if !reply.OK {
+		t.Fatalf("attach refused: %s", reply.Error)
+	}
+	got := 0
+	for {
+		time.Sleep(80 * time.Millisecond)
+		typ, payload, err := instance.ReadFrame(br)
+		if err != nil {
+			t.Fatalf("read frame after %d output bytes: %v", got, err)
+		}
+		switch typ {
+		case instance.FrameOutput:
+			got += len(payload)
+		case instance.FrameExit:
+			var ex instance.Exit
+			if err := json.Unmarshal(payload, &ex); err != nil {
+				t.Fatalf("exit frame: %v", err)
+			}
+			if ex.Code != 0 {
+				t.Errorf("exit code = %d, want 0", ex.Code)
+			}
+			if got != outputSize {
+				t.Errorf("replayed %d output bytes, want %d", got, outputSize)
+			}
+			waitExit(t, done, 0)
+			return
+		}
+	}
 }

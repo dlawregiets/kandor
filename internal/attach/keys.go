@@ -34,10 +34,7 @@ func (d *keyDecoder) feed(in []byte) []keyEvent {
 	var out []keyEvent
 	for i := 0; i < len(data); {
 		if data[i] == 0x1b && i+1 < len(data) && data[i+1] == '[' {
-			j := i + 2
-			for j < len(data) && data[j] >= 0x20 && data[j] <= 0x3f {
-				j++
-			}
+			j := csiParamsEnd(data, i)
 			if j >= len(data) {
 				if len(data)-i > 64 {
 					out = append(out, keyEvent{raw: append([]byte(nil), data[i:]...)})
@@ -71,6 +68,16 @@ func (d *keyDecoder) feed(in []byte) []keyEvent {
 		i = j
 	}
 	return out
+}
+
+// csiParamsEnd returns the index of the first byte after a CSI sequence's
+// parameter and intermediate bytes, which begins at i ("ESC [").
+func csiParamsEnd(data []byte, i int) int {
+	j := i + 2
+	for j < len(data) && data[j] >= 0x20 && data[j] <= 0x3f {
+		j++
+	}
+	return j
 }
 
 func fieldPrefix(s string) string {

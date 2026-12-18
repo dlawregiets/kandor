@@ -269,41 +269,43 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 								end := nextRawUnit(ev.raw, i)
 								unit := ev.raw[i:end]
 								i = end
-								b := byte(0)
-								single := len(unit) == 1
-								if single {
-									b = unit[0]
-								}
-								switch {
-								case single && detachPrefix != 0 && b == detachPrefix && !prefix:
-									if !flush() {
-										return
+								if len(unit) == 1 {
+									b := unit[0]
+									switch {
+									case detachPrefix != 0 && b == detachPrefix && !prefix:
+										if !flush() {
+											return
+										}
+										prefix = true
+										continue
+									case detachPrefix != 0 && prefix && (b == 'd' || b == 'D'):
+										if !flush() {
+											return
+										}
+										detached = true
+										requestDetach("detached")
+									case detachPrefix != 0 && prefix && b == detachPrefix:
+										pending = append(pending, b)
+										prefix = false
+										continue
+									case b == 0x1a && detachPrefix != 0 && detachPrefix != 0x1a:
+										if !flush() {
+											return
+										}
+										prefix = false
+										if err := suspendLocal(); err != nil {
+											fmt.Fprintf(errw, "kandor: %v\n", err)
+										}
+										continue
 									}
-									prefix = true
-								case single && detachPrefix != 0 && prefix && (b == 'd' || b == 'D'):
-									if !flush() {
-										return
-									}
-									detached = true
-									requestDetach("detached")
-								case single && detachPrefix != 0 && prefix && b == detachPrefix:
-									pending = append(pending, b)
-									prefix = false
-								case single && b == 0x1a && detachPrefix != 0 && detachPrefix != 0x1a:
-									if !flush() {
-										return
-									}
-									prefix = false
-									if err := suspendLocal(); err != nil {
-										fmt.Fprintf(errw, "kandor: %v\n", err)
-									}
-								case detachPrefix != 0 && prefix:
-									prefix = false
-								default:
-									pending = append(pending, unit...)
 								}
 								if detached {
 									break
+								}
+								if detachPrefix != 0 && prefix {
+									prefix = false
+								} else {
+									pending = append(pending, unit...)
 								}
 							}
 						}
@@ -480,10 +482,7 @@ func sameUser(conn net.Conn) bool {
 func nextRawUnit(raw []byte, i int) int {
 	if raw[i] == 0x1b {
 		if i+1 < len(raw) && raw[i+1] == '[' {
-			j := i + 2
-			for j < len(raw) && raw[j] >= 0x20 && raw[j] <= 0x3f {
-				j++
-			}
+			j := csiParamsEnd(raw, i)
 			if j < len(raw) && raw[j] >= 0x40 && raw[j] <= 0x7e {
 				return j + 1
 			}
@@ -500,9 +499,6 @@ func nextRawUnit(raw []byte, i int) int {
 		}
 		if i+1 < len(raw) {
 			r, size := utf8.DecodeRune(raw[i+1:])
-			if size < 1 {
-				size = 1
-			}
 			// ESC followed by a control byte is a lone Escape, not an
 			// escape-prefixed key; leave the control byte for prefix handling.
 			if r < 0x20 || r == 0x7f {
@@ -513,8 +509,5 @@ func nextRawUnit(raw []byte, i int) int {
 		return i + 1
 	}
 	_, size := utf8.DecodeRune(raw[i:])
-	if size < 1 {
-		size = 1
-	}
 	return i + size
 }

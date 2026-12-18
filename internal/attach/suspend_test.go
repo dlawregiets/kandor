@@ -384,25 +384,35 @@ func TestAttachRawPrefixForwardAndDetach(t *testing.T) {
 // A raw ESC sequence must not hide a detach prefix that follows it in the
 // same read.
 func TestAttachRawPrefixAfterEscapeSequence(t *testing.T) {
-	sock, got := inputServer(t)
-	master, wait := startAttachClient(t, sock, "ctrl-b")
-	if _, err := master.Write([]byte("a")); err != nil {
-		t.Fatal(err)
-	}
-	expectAttachInput(t, got, "a")
-	if _, err := master.Write([]byte("\x1bOP\x02\x02")); err != nil {
-		t.Fatal(err)
-	}
-	expectAttachInput(t, got, "\x1bOP")
-	expectAttachInput(t, got, "\x02")
-	if _, err := master.Write([]byte("\x1b\x02d")); err != nil {
-		t.Fatal(err)
-	}
-	ws, err := wait()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !ws.Exited() || ws.ExitStatus() != 0 {
-		t.Errorf("attach exit status = %v", ws)
+	for _, tc := range []struct {
+		name string
+		seq  string
+	}{
+		{"escape sequence", "\x1bOP"},
+		{"lone escape", "\x1b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sock, got := inputServer(t)
+			master, wait := startAttachClient(t, sock, "ctrl-b")
+			if _, err := master.Write([]byte("a")); err != nil {
+				t.Fatal(err)
+			}
+			expectAttachInput(t, got, "a")
+			if _, err := master.Write([]byte(tc.seq + "\x02\x02")); err != nil {
+				t.Fatal(err)
+			}
+			expectAttachInput(t, got, tc.seq)
+			expectAttachInput(t, got, "\x02")
+			if _, err := master.Write([]byte(tc.seq + "\x02d")); err != nil {
+				t.Fatal(err)
+			}
+			ws, err := wait()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ws.Exited() || ws.ExitStatus() != 0 {
+				t.Errorf("attach exit status = %v", ws)
+			}
+		})
 	}
 }

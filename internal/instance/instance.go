@@ -90,10 +90,10 @@ func EnsureDir(dir string, uid int) error {
 	pst, err := os.Lstat(parent)
 	createdParent := false
 	if errors.Is(err, os.ErrNotExist) {
-		if err := os.Mkdir(parent, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return err
-		} else if err == nil {
-			createdParent = true
+		var mkErr error
+		createdParent, mkErr = mkdirIfMissing(parent)
+		if mkErr != nil {
+			return mkErr
 		}
 		pst, err = os.Lstat(parent)
 	}
@@ -128,7 +128,7 @@ func EnsureDir(dir string, uid int) error {
 	}
 	st, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
-		if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		if _, err := mkdirIfMissing(dir); err != nil {
 			return err
 		}
 		st, err = os.Lstat(dir)
@@ -148,6 +148,18 @@ func EnsureDir(dir string, uid int) error {
 		}
 	}
 	return nil
+}
+
+// mkdirIfMissing creates path with private permissions. An existing directory
+// from a concurrent start is not an error.
+func mkdirIfMissing(path string) (bool, error) {
+	if err := os.Mkdir(path, 0o700); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 func jsonPath(dir, id string) string { return filepath.Join(dir, id+".json") }

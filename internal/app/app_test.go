@@ -555,16 +555,22 @@ func TestAttachFailureNamesRunningInstance(t *testing.T) {
 	}
 }
 
-func TestMainExecExitCodeAndCleanup(t *testing.T) {
-	requireBwrap(t)
-	configFile(t, "")
+func setupInstanceTestEnv(t *testing.T) {
+	t.Helper()
 	t.Setenv("KANDOR_HOME", t.TempDir())
 	runtimeDir := t.TempDir()
 	if err := os.Chmod(runtimeDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+}
+
+func TestMainExecExitCodeAndCleanup(t *testing.T) {
+	requireBwrap(t)
+	configFile(t, "")
+	setupInstanceTestEnv(t)
 	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
 	project := t.TempDir()
 	code, out, errs := call(t, "-C", project, "exec", "--", "/bin/sh", "-c", "printf hi; exit 3")
 	if code != 3 {
@@ -584,12 +590,7 @@ func TestMainExecExitCodeAndCleanup(t *testing.T) {
 func TestMainDetachThenKill(t *testing.T) {
 	requireBwrap(t)
 	configFile(t, "")
-	t.Setenv("KANDOR_HOME", t.TempDir())
-	runtimeDir := t.TempDir()
-	if err := os.Chmod(runtimeDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	setupInstanceTestEnv(t)
 	project := t.TempDir()
 	code, out, errs := call(t, "-C", project, "--detach", "exec", "--", "/bin/sleep", "30")
 	if code != 0 {

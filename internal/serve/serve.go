@@ -391,20 +391,22 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 		snapshot := append([]byte(nil), s.scrollback...)
 		s.markAttachedLocked()
 		s.mu.Unlock()
-		// A client that stops reading must not block the supervisor forever.
+		// A client that stops reading must not block the supervisor forever;
+		// each replay frame gets its own deadline so a slow reader can still
+		// receive the whole scrollback and exit status.
 		_ = conn.SetWriteDeadline(time.Now().Add(flushTimeout))
 		if replyLine(conn, instance.Reply{OK: true}) != nil {
 			conn.Close()
 			return
 		}
 		for _, f := range replayFrames(snapshot) {
-			if instance.WriteFrame(conn, f.typ, f.payload) != nil {
+			if writeClientFrame(conn, f.typ, f.payload) != nil {
 				conn.Close()
 				return
 			}
 		}
 		payload, _ := json.Marshal(exit)
-		_ = instance.WriteFrame(conn, instance.FrameExit, payload)
+		_ = writeClientFrame(conn, instance.FrameExit, payload)
 		conn.Close()
 		return
 	}
