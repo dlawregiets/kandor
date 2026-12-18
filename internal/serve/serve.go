@@ -439,19 +439,35 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 			s.removeClient(c)
 			return
 		}
+		// A client retired for a full output queue (or a closed stdin) must
+		// not keep writing input alongside a new attachment.
+		s.mu.Lock()
+		_, active := s.clients[c]
+		s.mu.Unlock()
+		if !active {
+			return
+		}
 		switch typ {
 		case instance.FrameInput:
 			if len(payload) == 0 {
 				continue
 			}
+			target := s.master
 			if s.stdin != nil {
-				if err := writeAll(s.stdin, payload); err != nil {
-					s.detachClient(c, "stdin is closed; input cannot be delivered")
-					return
-				}
-				continue
+				target = s.stdin
 			}
-			if err := writeAll(s.master, payload); err != nil {
+			if err := writeAll(target, payload); err != nil {
+				msg := "cannot deliver input"
+				switch {
+				case errors.Is(err, os.ErrDeadlineExceeded):
+					msg = "input queue full; the child is not consuming input"
+				case s.stdin != nil:
+					msg = "stdin is closed; input cannot be delivered"
+				}
+				s.detachClient(c, msg)
+				return
+			}
+			if s.stdin != nil {
 				continue
 			}
 			last := payload[len(payload)-1]

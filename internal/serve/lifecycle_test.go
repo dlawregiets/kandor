@@ -626,3 +626,51 @@ func TestSupervisorReportsClosedStdinInput(t *testing.T) {
 	killInstance(t, s)
 	waitExit(t, done, 0)
 }
+
+// Input that cannot be written before the deadline must detach with a clear
+// message instead of silently dropping the rest of the paste.
+func TestSupervisorReportsInputBackpressure(t *testing.T) {
+	s, done := startSupervisorReq(t, Request{
+		Argv: []string{"/bin/sleep", "30"},
+		Tty:  false,
+	})
+	conn, br := attachTo(t, s)
+	if err := instance.WriteFrame(conn, instance.FrameInput, make([]byte, 1<<20)); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(6 * time.Second))
+	for {
+		typ, payload, err := instance.ReadFrame(br)
+		if err != nil {
+			t.Fatalf("read frame: %v", err)
+		}
+		if typ == instance.FrameDetach {
+			if !strings.Contains(string(payload), "not consuming input") {
+				t.Errorf("detach payload = %q, want backpressure message", payload)
+			}
+			break
+		}
+	}
+	killInstance(t, s)
+	waitExit(t, done, 0)
+}
+
+// A detached supervisor writes unexpected stderr (for example a panic) to
+// the configured log file rather than /dev/null.
+func TestOpenSupervisorLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "instances.log")
+	f, err := openSupervisorLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("boom\n")
+	_ = f.Close()
+	if data, err := os.ReadFile(path); err != nil || string(data) != "boom\n" {
+		t.Errorf("log = %q, %v", data, err)
+	}
+	f, err = openSupervisorLog("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+}

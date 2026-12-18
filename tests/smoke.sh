@@ -148,6 +148,16 @@ check "host DBus socket is hidden" "[[ $? -eq 0 ]]"
 run_shell 'test ! -e /run/user/'"$(id -u)"'/bus' >/dev/null 2>&1
 check "host user runtime sockets are hidden" "[[ $? -eq 0 ]]"
 
+mkdir -p "$tmp/runtime/kandor"
+chmod 700 "$tmp/runtime" "$tmp/runtime/kandor"
+echo "host only" > "$tmp/runtime/kandor/marker"
+XDG_RUNTIME_DIR="$tmp/runtime" "$kandor" -C "$tmp/project" --shell -- \
+  -c 'test ! -e "$XDG_RUNTIME_DIR/kandor/marker"' >/dev/null 2>&1
+check "the instance registry is hidden" "[[ $? -eq 0 ]]"
+XDG_RUNTIME_DIR="$tmp/runtime" "$kandor" -C "$tmp/project" --rw "$tmp/runtime/kandor" --shell -- \
+  -c 'test ! -e "$XDG_RUNTIME_DIR/kandor/marker"' >/dev/null 2>&1
+check "the instance registry stays hidden when mounted" "[[ $? -eq 0 ]]"
+
 run_shell 'touch /etc/kandor-should-fail 2>/dev/null' >/dev/null 2>&1
 check "/etc is read-only" "[[ $? -ne 0 ]]"
 

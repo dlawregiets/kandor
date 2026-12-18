@@ -264,14 +264,6 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 							}
 							pending = append(pending, ev.raw...)
 						default:
-							if len(ev.raw) > 0 && ev.raw[0] == 0x1b {
-								if prefix {
-									prefix = false
-								} else {
-									pending = append(pending, ev.raw...)
-								}
-								continue
-							}
 							for _, b := range ev.raw {
 								switch {
 								case detachPrefix != 0 && b == detachPrefix && !prefix:

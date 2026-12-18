@@ -71,10 +71,8 @@ func TestCommandAttachNoInstance(t *testing.T) {
 }
 
 func TestDetachPrefix(t *testing.T) {
-	// The key recorded by the instance wins over the current configuration,
-	// so a start with --detach-key, a section or a project file keeps working
-	// after re-attaching.
-	configFile(t, "[instances]\ndetach_key = \"ctrl-x\"\n")
+	// Attach uses the key recorded by the instance; precedence over the
+	// current configuration is covered by TestAttachUsesRecordedDetachKey.
 	prefix, err := detachPrefix(instance.Info{DetachKey: "ctrl-a"})
 	if err != nil || prefix != 0x01 {
 		t.Errorf("recorded key: prefix = %v, err = %v, want ctrl-a", prefix, err)

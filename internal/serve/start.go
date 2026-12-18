@@ -48,6 +48,17 @@ type Response struct {
 	Error  string `json:"error,omitempty"`
 }
 
+// openSupervisorLog returns the file that receives the detached supervisor's
+// stderr, falling back to /dev/null when no log path is configured.
+func openSupervisorLog(path string) (*os.File, error) {
+	if path != "" && os.MkdirAll(filepath.Dir(path), 0o700) == nil {
+		if f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
+			return f, nil
+		}
+	}
+	return os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+}
+
 func withoutTitle(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
@@ -74,7 +85,7 @@ func Start(req Request) (Response, error) {
 		reqW.Close()
 		return Response{}, err
 	}
-	devnull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	stderr, err := openSupervisorLog(req.LogPath)
 	if err != nil {
 		reqR.Close()
 		reqW.Close()
@@ -89,14 +100,14 @@ func Start(req Request) (Response, error) {
 	cmd.Args[0] = "kandor:" + filepath.Base(req.Project)
 	cmd.Stdin = reqR
 	cmd.Stdout = respW
-	cmd.Stderr = devnull
+	cmd.Stderr = stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Env = withoutTitle(os.Environ())
 
 	err = cmd.Start()
 	reqR.Close()
 	respW.Close()
-	devnull.Close()
+	stderr.Close()
 	if err != nil {
 		reqW.Close()
 		respR.Close()
