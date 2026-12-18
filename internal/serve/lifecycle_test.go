@@ -17,15 +17,21 @@ import (
 // directory and returns it with its exit status channel.
 func startSupervisor(t *testing.T, argv []string, tty bool) (*supervisor, chan int) {
 	t.Helper()
-	dir := t.TempDir()
-	s, err := launch(Request{
-		Argv:        argv,
-		Project:     dir,
-		InstanceDir: dir,
-		Tty:         tty,
-		Rows:        24,
-		Cols:        80,
-	})
+	return startSupervisorReq(t, Request{Argv: argv, Tty: tty})
+}
+
+func startSupervisorReq(t *testing.T, req Request) (*supervisor, chan int) {
+	t.Helper()
+	if req.Project == "" {
+		req.Project = t.TempDir()
+	}
+	if req.InstanceDir == "" {
+		req.InstanceDir = req.Project
+	}
+	if req.Rows == 0 {
+		req.Rows, req.Cols = 24, 80
+	}
+	s, err := launch(req)
 	if err != nil {
 		t.Fatalf("launch: %v", err)
 	}
@@ -58,7 +64,7 @@ func attachTo(t *testing.T, s *supervisor) (net.Conn, *bufio.Reader) {
 	}
 	// A read that never arrives must fail the test, not hang it.
 	_ = conn.SetReadDeadline(time.Now().Add(20 * time.Second))
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() { _ = conn.Close() })
 	buf := make([]byte, 0, 16)
 	ctl := instance.Control{Cmd: "attach", Rows: 24, Cols: 80}
 	buf = append(buf, mustJSON(t, ctl)...)
@@ -152,7 +158,7 @@ func TestSupervisorReplaysScrollbackOnReattach(t *testing.T) {
 			break
 		}
 	}
-	conn.Close()
+	_ = conn.Close()
 
 	conn2, br2 := attachTo(t, s)
 	if err := instance.WriteFrame(conn2, instance.FrameInput, []byte("ok\n")); err != nil {
@@ -198,11 +204,24 @@ func TestSupervisorKillSkipsExitGrace(t *testing.T) {
 	// grace period used to block every kill for two seconds.
 	s, done := startSupervisor(t, []string{"/bin/sleep", "30"}, false)
 	start := time.Now()
+	killInstance(t, s)
+	if elapsed := time.Since(start); elapsed > graceAfterExit {
+		t.Errorf("kill took %v; it waited the %v exit grace period", elapsed, graceAfterExit)
+	}
+	waitExit(t, done, 0)
+	if _, err := os.Stat(s.sock); !os.IsNotExist(err) {
+		t.Errorf("socket was not removed: %v", err)
+	}
+}
+
+// killInstance sends a kill control request and waits for its reply.
+func killInstance(t *testing.T, s *supervisor) {
+	t.Helper()
 	conn, err := net.Dial("unix", s.sock)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if _, err := conn.Write(append(mustJSON(t, instance.Control{Cmd: "kill"}), '\n')); err != nil {
 		t.Fatalf("write kill: %v", err)
 	}
@@ -214,11 +233,77 @@ func TestSupervisorKillSkipsExitGrace(t *testing.T) {
 	if err := json.Unmarshal(line, &reply); err != nil || !reply.OK {
 		t.Fatalf("kill reply = %q, %v", line, err)
 	}
-	if elapsed := time.Since(start); elapsed > graceAfterExit {
-		t.Errorf("kill took %v; it waited the %v exit grace period", elapsed, graceAfterExit)
+}
+
+func TestSupervisorTTYOutputAndExit(t *testing.T) {
+	s, done := startSupervisor(t, []string{"/bin/sh", "-c", "printf hi; exit 2"}, true)
+	_, br := attachTo(t, s)
+	out, ex := readUntilExit(t, br)
+	if !strings.Contains(out, "hi") {
+		t.Errorf("output = %q", out)
+	}
+	if ex.Code != 2 {
+		t.Errorf("exit code = %d, want 2", ex.Code)
 	}
 	waitExit(t, done, 0)
-	if _, err := os.Stat(s.sock); !os.IsNotExist(err) {
-		t.Errorf("socket was not removed: %v", err)
+}
+
+// A piped attach to an interactive instance delivers EOF through the pty's
+// VEOF character; a partial last line must still reach the child.
+func TestSupervisorTTYPipedEOF(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input string
+	}{
+		{"complete line", "hi\n"},
+		{"partial line", "partial"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, done := startSupervisor(t, []string{"/bin/cat"}, true)
+			conn, br := attachTo(t, s)
+			if err := instance.WriteFrame(conn, instance.FrameInput, []byte(tc.input)); err != nil {
+				t.Fatalf("write input: %v", err)
+			}
+			if err := instance.WriteFrame(conn, instance.FrameEOF, nil); err != nil {
+				t.Fatalf("write eof: %v", err)
+			}
+			out, ex := readUntilExit(t, br)
+			if !strings.Contains(out, strings.TrimSuffix(tc.input, "\n")) {
+				t.Errorf("output = %q, want the input echoed back", out)
+			}
+			if ex.Code != 0 {
+				t.Errorf("exit code = %d, want 0: the child did not see EOF", ex.Code)
+			}
+			waitExit(t, done, 0)
+		})
 	}
+}
+
+// A detached instance started without a terminal must see EOF on stdin
+// instead of keeping its pipe open forever.
+func TestSupervisorStdinEOFForDetachedInstance(t *testing.T) {
+	s, done := startSupervisorReq(t, Request{Argv: []string{"/bin/cat"}, Tty: false, StdinEOF: true})
+	_, br := attachTo(t, s)
+	_, ex := readUntilExit(t, br)
+	if ex.Code != 0 {
+		t.Errorf("exit code = %d, want 0: cat did not see EOF", ex.Code)
+	}
+	waitExit(t, done, 0)
+}
+
+func TestSupervisorRegistryRecordsDetachKey(t *testing.T) {
+	s, done := startSupervisorReq(t, Request{
+		Argv:      []string{"/bin/sleep", "30"},
+		Tty:       false,
+		DetachKey: "ctrl-a",
+	})
+	info, err := instance.Load(s.req.InstanceDir, s.id)
+	if err != nil {
+		t.Fatalf("instance.Load: %v", err)
+	}
+	if info.DetachKey != "ctrl-a" {
+		t.Errorf("DetachKey = %q, want ctrl-a", info.DetachKey)
+	}
+	killInstance(t, s)
+	waitExit(t, done, 0)
 }

@@ -2,6 +2,8 @@ package instance
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -89,5 +91,55 @@ func TestReadFrameRejectsOversize(t *testing.T) {
 	buf.Write([]byte{0x7f, 0xff, 0xff, 0xff})
 	if _, _, err := ReadFrame(&buf); err == nil {
 		t.Error("oversize frame was accepted")
+	}
+}
+
+func TestEnsureDirKeepsExistingParentPerms(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "runtime")
+	if err := os.Mkdir(parent, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(parent, "kandor")
+	if err := EnsureDir(dir, os.Getuid()); err != nil {
+		t.Fatalf("EnsureDir: %v", err)
+	}
+	st, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o755 {
+		t.Errorf("parent perms = %o, want 0755 untouched", st.Mode().Perm())
+	}
+	dst, _ := os.Stat(dir)
+	if dst.Mode().Perm() != 0o700 {
+		t.Errorf("registry dir perms = %o, want 0700", dst.Mode().Perm())
+	}
+}
+
+func TestEnsureDirRejectsWritableParent(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "runtime")
+	if err := os.Mkdir(parent, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(parent, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := EnsureDir(filepath.Join(parent, "kandor"), os.Getuid()); err == nil {
+		t.Error("a world-writable non-sticky parent was accepted")
+	}
+}
+
+func TestEnsureDirCreatesMissingParentPrivate(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "runtime")
+	dir := filepath.Join(parent, "kandor")
+	if err := EnsureDir(dir, os.Getuid()); err != nil {
+		t.Fatalf("EnsureDir: %v", err)
+	}
+	st, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o700 {
+		t.Errorf("created parent perms = %o, want 0700", st.Mode().Perm())
 	}
 }

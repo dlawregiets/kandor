@@ -468,6 +468,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Rows:        rows,
 		Cols:        cols,
 		Tty:         tty,
+		DetachKey:   s.DetachKey,
+		StdinEOF:    req.Detach && !tty,
 		SharedPID:   sharedPID,
 		LogPath:     filepath.Join(host.State, "kandor", "instances.log"),
 	}

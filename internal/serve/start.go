@@ -22,10 +22,14 @@ const Arg = "__serve"
 // instance. The command line and sandbox environment are built by the
 // foreground process so planning happens once.
 type Request struct {
-	Argv        []string         `json:"argv"`
-	Env         []string         `json:"env"`
-	Project     string           `json:"project"`
-	Agent       string           `json:"agent"`
+	Argv      []string `json:"argv"`
+	Env       []string `json:"env"`
+	Project   string   `json:"project"`
+	Agent     string   `json:"agent"`
+	DetachKey string   `json:"detach_key,omitempty"`
+	// StdinEOF closes a non-interactive instance's stdin pipe right after it
+	// starts, so a detached command never waits forever on stdin.
+	StdinEOF    bool             `json:"stdin_eof,omitempty"`
 	InstanceDir string           `json:"instance_dir"`
 	Cleanup     []string         `json:"cleanup,omitempty"`
 	Git         sandbox.GitState `json:"git"`

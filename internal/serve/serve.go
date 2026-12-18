@@ -65,9 +65,11 @@ type supervisor struct {
 
 	// stdin is the write end of a non-interactive instance's stdin pipe
 	// (nil for an interactive one, which reads its pseudo-terminal); closing
-	// it delivers EOF, once.
-	stdin   *os.File
-	stdinMu sync.Once
+	// it delivers EOF, once.  emptyLine tracks whether the terminal input
+	// line is complete, for the pty VEOF path.
+	stdin     *os.File
+	stdinMu   sync.Once
+	emptyLine bool
 
 	writers  sync.WaitGroup
 	handlers sync.WaitGroup
@@ -182,7 +184,7 @@ func launch(req Request) (_ *supervisor, err error) {
 			return nil, perr
 		}
 		stdin, writeStdin = r, w
-		cleanup = append(cleanup, func() { r.Close() })
+		cleanup = append(cleanup, func() { r.Close(); writeStdin.Close() })
 	}
 
 	s := &supervisor{
@@ -198,15 +200,17 @@ func launch(req Request) (_ *supervisor, err error) {
 		clients:    map[*client]struct{}{},
 		sigs:       make(chan os.Signal, 1),
 		stdin:      writeStdin,
+		emptyLine:  true,
 	}
 
 	info := instance.Info{
-		ID:      id,
-		PID:     os.Getpid(),
-		Socket:  sock,
-		Project: req.Project,
-		Agent:   req.Agent,
-		Started: time.Now(),
+		ID:        id,
+		PID:       os.Getpid(),
+		Socket:    sock,
+		Project:   req.Project,
+		Agent:     req.Agent,
+		Started:   time.Now(),
+		DetachKey: req.DetachKey,
 	}
 	if err := instance.Save(req.InstanceDir, info); err != nil {
 		slave.Close()
@@ -236,6 +240,11 @@ func launch(req Request) (_ *supervisor, err error) {
 		return nil, fmt.Errorf("cannot start the sandbox: %w", err)
 	}
 	slave.Close()
+	if !req.Tty {
+		// The child holds its own copy of the read end; close the parent's so
+		// a write to a dead reader fails with EPIPE instead of blocking.
+		stdin.Close()
+	}
 	s.child = child
 	s.childDone = make(chan error, 1)
 	go func() { s.childDone <- child.Wait() }()
@@ -243,6 +252,9 @@ func launch(req Request) (_ *supervisor, err error) {
 	go s.pump()
 	signal.Notify(s.sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
 	go s.accept()
+	if req.StdinEOF {
+		s.deliverEOF()
+	}
 	return s, nil
 }
 
@@ -380,9 +392,13 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 			}
 			if s.stdin != nil {
 				writeAll(s.stdin, payload)
-			} else {
-				writeAll(s.master, payload)
+				continue
 			}
+			writeAll(s.master, payload)
+			last := payload[len(payload)-1]
+			s.mu.Lock()
+			s.emptyLine = last == '\n' || last == '\r'
+			s.mu.Unlock()
 		case instance.FrameEOF:
 			s.deliverEOF()
 		case instance.FrameResize:
@@ -411,14 +427,30 @@ func applyWinsize(master *os.File, rows, cols uint16) {
 	}
 }
 
-// deliverEOF closes the child's stdin pipe, so a piped command such as
-// `cat` sees EOF and exits. It runs once: a later attach's EOF is a no-op.
+// deliverEOF delivers EOF to the child's stdin, once: closing the pipe for
+// a non-interactive instance, or writing the terminal's VEOF character for
+// an interactive one (the terminal has no half-close). A piped command such
+// as `cat` then sees EOF and exits instead of hanging.
 func (s *supervisor) deliverEOF() {
-	if s.stdin == nil {
-		return
-	}
 	s.stdinMu.Do(func() {
-		_ = s.stdin.Close()
+		if s.stdin != nil {
+			_ = s.stdin.Close()
+			return
+		}
+		eof := byte(0x04)
+		if t, err := pty.GetTermios(s.master.Fd()); err == nil && t.Cc[syscall.VEOF] != 0 {
+			eof = t.Cc[syscall.VEOF]
+		}
+		s.mu.Lock()
+		empty := s.emptyLine
+		s.mu.Unlock()
+		// On an empty line one VEOF makes read return 0. With a partial line
+		// pending the first delivers the line and the second ends the read.
+		buf := []byte{eof}
+		if !empty {
+			buf = append(buf, eof)
+		}
+		writeAll(s.master, buf)
 	})
 }
 

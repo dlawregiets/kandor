@@ -62,3 +62,26 @@ func TestCommandAttachNoInstance(t *testing.T) {
 		t.Errorf("kill = %d, %q", code, errs)
 	}
 }
+
+func TestDetachPrefix(t *testing.T) {
+	// The key recorded by the instance wins over the current configuration,
+	// so a start with --detach-key, a section or a project file keeps working
+	// after re-attaching.
+	configFile(t, "[instances]\ndetach_key = \"ctrl-x\"\n")
+	prefix, err := detachPrefix(instance.Info{DetachKey: "ctrl-a"})
+	if err != nil || prefix != 0x01 {
+		t.Errorf("recorded key: prefix = %v, err = %v, want ctrl-a", prefix, err)
+	}
+	// Entries written before the key was stored fall back to the user file.
+	prefix, err = detachPrefix(instance.Info{})
+	if err != nil || prefix != 0x18 {
+		t.Errorf("fallback key: prefix = %v, err = %v, want ctrl-x", prefix, err)
+	}
+	if _, err := detachPrefix(instance.Info{DetachKey: "bogus"}); err == nil {
+		t.Error("an invalid recorded key was accepted")
+	}
+	configFile(t, "[sandbox]\nnope = 1\n")
+	if _, err := detachPrefix(instance.Info{}); err == nil {
+		t.Error("an invalid config file was not reported")
+	}
+}

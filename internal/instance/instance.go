@@ -24,6 +24,9 @@ type Info struct {
 	Project string    `json:"project"`
 	Agent   string    `json:"agent"`
 	Started time.Time `json:"started"`
+	// DetachKey is the prefix string resolved when the instance started, so
+	// a later attach uses the same key the start used.
+	DetachKey string `json:"detach_key,omitempty"`
 }
 
 // Frame types on an attached socket. The first line is JSON control
@@ -80,10 +83,12 @@ func Dir(runtimeDir string, uid int) string {
 func EnsureDir(dir string, uid int) error {
 	parent := filepath.Dir(dir)
 	pst, err := os.Lstat(parent)
+	createdParent := false
 	if errors.Is(err, os.ErrNotExist) {
 		if err := os.Mkdir(parent, 0o700); err != nil {
 			return err
 		}
+		createdParent = true
 		pst, err = os.Lstat(parent)
 	}
 	if err != nil {
@@ -95,14 +100,22 @@ func EnsureDir(dir string, uid int) error {
 	if psys, ok := pst.Sys().(*syscall.Stat_t); ok {
 		switch {
 		case int(psys.Uid) == uid:
-			if pst.Mode().Perm() != 0o700 {
+			// Only tighten a parent this call created; leave an existing
+			// directory's permissions alone, but refuse one other users can
+			// write to without the sticky bit.
+			if createdParent {
 				if err := os.Chmod(parent, 0o700); err != nil {
 					return err
 				}
+			} else if pst.Mode().Perm()&0o022 != 0 && pst.Mode()&os.ModeSticky == 0 {
+				return fmt.Errorf("%s is writable by other users", parent)
 			}
 		case psys.Uid == 0:
-			// A root-owned parent such as /tmp is fine: the child is created
-			// atomically under the sticky bit.
+			// A root-owned parent such as /tmp is fine only when its sticky
+			// bit keeps another user from replacing the registry directory.
+			if pst.Mode().Perm()&0o002 == 0 || pst.Mode()&os.ModeSticky == 0 {
+				return fmt.Errorf("%s is not a sticky world-writable directory", parent)
+			}
 		default:
 			return fmt.Errorf("%s is owned by another user", parent)
 		}

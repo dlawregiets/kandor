@@ -69,6 +69,21 @@ func resolveInstance(dir, id string) (instance.Info, error) {
 	return list[0], nil
 }
 
+// detachPrefix returns the attach detach prefix for an instance: the key it
+// recorded when it started, or the user configuration's for an older entry.
+func detachPrefix(info instance.Info) (byte, error) {
+	if info.DetachKey != "" {
+		return attach.ParsePrefix(info.DetachKey)
+	}
+	key := ""
+	if file, err := config.Load(config.Locate(os.Getenv).TOML); err != nil {
+		return 0, err
+	} else if file != nil {
+		key = file.Instances.DetachKey
+	}
+	return attach.ParsePrefix(key)
+}
+
 // runCommand handles kandor list, attach and kill, which need no sandbox
 // configuration and work without a project directory.
 func runCommand(pre cli.Request, stdin io.Reader, stdout, stderr io.Writer) int {
@@ -98,13 +113,7 @@ func runCommand(pre cli.Request, stdin io.Reader, stdout, stderr io.Writer) int 
 		if err != nil {
 			return o.fail(err)
 		}
-		key := ""
-		if file, err := config.Load(config.Locate(os.Getenv).TOML); err != nil {
-			return o.fail(err)
-		} else if file != nil {
-			key = file.Instances.DetachKey
-		}
-		prefix, err := attach.ParsePrefix(key)
+		prefix, err := detachPrefix(info)
 		if err != nil {
 			return o.fail(err)
 		}
