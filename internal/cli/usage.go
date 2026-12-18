@@ -8,6 +8,7 @@ const usage = `Run a coding agent inside a bubblewrap sandbox.
 Usage:
   kandor [options] [--] [agent arguments...]
   kandor [options] exec [--] CMD...
+  kandor list | attach [ID] | kill ID
 
 The current directory (or --dir) is the only project directory mounted
 read-write.  Your home directory is hidden.  --agent picks the coding agent:
@@ -17,6 +18,14 @@ descriptor declares it; --isolated (or --profile) gives it a sandbox-only
 profile under ~/.local/share/kandor/<profile>, seeded once from the host
 config, without host sessions or stored credentials.  'kandor exec' runs a
 command instead of an agent.
+
+Each run is a kandor instance on its own pseudo-terminal, kept alive by a
+detached supervisor: closing the terminal or pressing Ctrl-b d detaches
+and leaves it running. Ctrl-z suspends this command (fg resumes it) without
+pausing the sandbox, unless the detach key is 'none' (then Ctrl-z is
+forwarded to the sandbox). 'kandor list' shows the running instances, 'kandor
+attach [ID]' reattaches (the newest instance when ID is omitted), and
+'kandor kill ID' stops it.
 
 Options:
   -C, --dir DIR           Project directory (default: current directory)
@@ -47,10 +56,17 @@ Options:
                           (needed for 'git config', 'push -u', 'remote add')
       --allow-userns      Allow nested user namespaces (needed by browsers;
                           weakens the sandbox)
-      --new-session       Detach from the controlling terminal (TIOCSTI
-                          protection; may prevent TUI resize).  Default: on
-                          only when the kernel permits TIOCSTI.
-      --no-new-session    Keep the controlling terminal (enables TUI resize)
+      --new-session       Detach the sandbox from its own pseudo-terminal
+                          (TIOCSTI protection; may prevent TUI resize).
+                          Default: off, since the caller's terminal is already
+                          separate from the sandbox.
+      --no-new-session    Keep the sandbox's pseudo-terminal as its controlling
+                          terminal (enables TUI resize)
+           --detach, -d        Start the instance and exit instead of attaching;
+                          prints the instance id
+      --detach-key KEY    Attach detach key: ctrl-a..ctrl-z (except
+                          ctrl-h/i/j/m) or none (default ctrl-b; also
+                          [instances] detach_key in the config)
       --shell             Run a shell inside the sandbox instead of an agent
       --init-config       Create a commented config file at the standard path
                           (or $KANDOR_CONFIG) and exit; --agent sets
@@ -65,6 +81,9 @@ Options:
       --verbose           Print sandbox details
   -h, --help              Show this help
   -V, --version           Show the wrapper version
+
+Instance commands (list/ls, attach/at, kill) are recognised only as the first
+argument; use "--" before one to pass it to the agent instead.
 
 Everything after "--" is passed to the agent verbatim.  Unknown options are
 also passed to the agent, so these are equivalent:
@@ -87,6 +106,10 @@ Examples:
   kandor --init-config
   kandor --init-project
   kandor --dry-run
+  kandor --detach
+  kandor list
+  kandor attach a1b2c3
+  kandor kill a1b2c3
 
 Configuration files:
   $KANDOR_CONFIG, or $XDG_CONFIG_HOME/kandor/config.toml

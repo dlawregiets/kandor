@@ -14,6 +14,13 @@ Sections that `make changelog` added come from commit subjects.
 - Pass explicitly mounted device nodes (e.g. `/dev/ttyACM0`) through with
   `--dev-bind` so tools in the sandbox can open them, with a warning when
   the device mode bits do not grant the sandbox uid/gid access
+- tmux-style instances: detached supervisors with `kandor list`, `kandor
+  attach`, `kandor kill`, scrollback replay and a configurable detach key
+
+### Fixed
+
+- Keep attached clients, concurrent instance starts and key input after the
+  detach prefix from stalling or corrupting instance sessions
 
 ## [0.3.0] - 2026-12-04
 

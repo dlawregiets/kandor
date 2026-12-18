@@ -24,6 +24,15 @@ type XDG struct {
 
 // Setup creates the sandbox's XDG directories and returns their layout and a
 // cleanup function (safe to call more than once).
+func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scope string, fx effects.Effects) (agent.Layout, func(), error) {
+	l, cleanup, _, err := SetupWithWait(s, host, kandorHome, tmpdir, uid, scope, fx)
+	return l, cleanup, err
+}
+
+// SetupWithWait is Setup plus a wait function for the background stale-directory
+// sweep.  A caller that transfers the shared profile to a supervisor must still
+// call wait before exiting; cleanup also removes the new shared profile and
+// therefore must not be used there.
 //
 // An isolated profile lives in kandorHome/<profile> (kandorHome defaults to
 // host.Data/kandor), or in kandorHome/<scope>/<profile> when scope names a
@@ -34,7 +43,7 @@ type XDG struct {
 // With Plan effects, nothing is created or removed: the paths are computed
 // so a plan can be printed, but the profile and the host are left untouched.
 // A nil effects means Real.
-func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scope string, fx effects.Effects) (agent.Layout, func(), error) {
+func SetupWithWait(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scope string, fx effects.Effects) (agent.Layout, func(), func(), error) {
 	if fx == nil {
 		fx = effects.Real{}
 	}
@@ -54,15 +63,15 @@ func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scop
 		l.Config, l.Data = filepath.Join(l.ProfileRoot, "config"), filepath.Join(l.ProfileRoot, "data")
 		l.State, l.Cache = filepath.Join(l.ProfileRoot, "state"), filepath.Join(l.ProfileRoot, "cache")
 		if fx.Planning() {
-			return l, func() {}, nil
+			return l, func() {}, func() {}, nil
 		}
 		for _, d := range []string{l.Config, l.Data, l.State, l.Cache} {
 			if err := os.MkdirAll(d, 0o755); err != nil {
-				return agent.Layout{}, nil, fmt.Errorf("cannot create the isolated profile at %s", l.ProfileRoot)
+				return agent.Layout{}, nil, nil, fmt.Errorf("cannot create the isolated profile at %s", l.ProfileRoot)
 			}
 		}
 		os.Chmod(l.ProfileRoot, 0o700)
-		return l, func() {}, nil
+		return l, func() {}, func() {}, nil
 	}
 
 	prefix := fmt.Sprintf("kandor-shared-%d.", uid)
@@ -71,12 +80,13 @@ func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scop
 		shared := filepath.Join(tmpdir, prefix+"dry-run")
 		l.Config, l.State, l.Cache = filepath.Join(shared, "config"), filepath.Join(shared, "state"), filepath.Join(shared, "cache")
 		l.Data = host.Data
-		return l, func() {}, nil
+		return l, func() {}, func() {}, nil
 	}
 	waitStale := removeStaleAsync(tmpdir, prefix, fx)
 	shared, err := os.MkdirTemp(tmpdir, prefix)
 	if err != nil {
-		return agent.Layout{}, nil, fmt.Errorf("cannot create a temporary shared profile")
+		waitStale()
+		return agent.Layout{}, nil, nil, fmt.Errorf("cannot create a temporary shared profile")
 	}
 	cleanup := func() {
 		os.RemoveAll(shared)
@@ -84,7 +94,7 @@ func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scop
 	}
 	if err := os.WriteFile(filepath.Join(shared, "pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
 		cleanup()
-		return agent.Layout{}, nil, fmt.Errorf("cannot create a temporary shared profile")
+		return agent.Layout{}, nil, nil, fmt.Errorf("cannot create a temporary shared profile")
 	}
 	l.Config, l.State, l.Cache = filepath.Join(shared, "config"), filepath.Join(shared, "state"), filepath.Join(shared, "cache")
 	// OpenCode needs the real data directory for the shared session database.
@@ -92,10 +102,10 @@ func Setup(s config.Settings, host XDG, kandorHome, tmpdir string, uid int, scop
 	for _, d := range []string{l.Config, l.State, l.Cache, l.Data} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			cleanup()
-			return agent.Layout{}, nil, fmt.Errorf("cannot create the temporary shared profile")
+			return agent.Layout{}, nil, nil, fmt.Errorf("cannot create the temporary shared profile")
 		}
 	}
-	return l, cleanup, nil
+	return l, cleanup, waitStale, nil
 }
 
 // removeStaleAsync removes shared directories left by runs that were killed

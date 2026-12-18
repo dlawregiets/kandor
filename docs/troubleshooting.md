@@ -56,18 +56,18 @@ Isolated-profile OAuth logins also need to be repeated per profile:
 
 ### Terminal resizing / TIOCSTI
 
-`TIOCSTI` lets a process inject keystrokes into the controlling terminal. If
-the kernel allows it (`/proc/sys/dev/tty/legacy_tiocsti` is `1` or missing),
-`kandor` defaults to `--new-session` to prevent that. A side effect is
-that the TUI may not receive `SIGWINCH`, so terminal resizes are not
-repainted. On kernels where TIOCSTI is disabled (the common default),
-`--new-session` is off and resizing works normally.
+Each instance runs on its own pseudo-terminal owned by its detached
+supervisor, so the sandbox never has the caller's terminal as its
+controlling terminal and `TIOCSTI` inside the sandbox cannot reach the host
+shell. `sandbox.new_session = "auto"` therefore resolves to off, and the
+sandbox keeps its private terminal so `SIGWINCH` and resizes reach the agent.
 
-Override the choice explicitly:
+`--new-session` still asks bwrap to detach the sandbox from that private
+terminal; a TUI may then miss `SIGWINCH`, so resizing does not repaint.
 
 ```sh
-kandor --no-new-session   # resizing, but TIOCSTI is possible
-kandor --new-session      # TIOCSTI protection, resize may not work
+kandor --no-new-session   # resizing (default behaviour)
+kandor --new-session      # extra detach from the private terminal
 ```
 
 ### A USB serial device is visible but permission-denied

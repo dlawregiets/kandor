@@ -30,6 +30,7 @@ type Overrides struct {
 	MountGitConfig, ProtectGit                  *bool
 	Isolated, Seed                              *bool
 	NewSession                                  *NewSessionMode
+	DetachKey                                   string
 	Profile                                     string
 }
 
@@ -44,6 +45,7 @@ type Settings struct {
 	Network     bool
 	AllowUserns bool
 	NewSession  NewSessionMode
+	DetachKey   string
 
 	SSH, SSHAgent, GitCredentials, Netrc, Npmrc bool
 

@@ -1,8 +1,6 @@
 package sandbox
 
 import (
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -59,25 +57,17 @@ func TestNamespacesNewSession(t *testing.T) {
 }
 
 func TestNewSessionDefault(t *testing.T) {
-	dir := t.TempDir()
-	zero, one := filepath.Join(dir, "zero"), filepath.Join(dir, "one")
-	os.WriteFile(zero, []byte("0\n"), 0o644)
-	os.WriteFile(one, []byte("1\n"), 0o644)
-	cases := []struct {
+	for _, c := range []struct {
 		mode         config.NewSessionMode
-		path         string
 		on, explicit bool
 	}{
-		{config.SessionAuto, zero, false, false},
-		{config.SessionAuto, one, true, false},
-		{config.SessionAuto, filepath.Join(dir, "missing"), true, false},
-		{config.SessionOff, one, false, true},
-		{config.SessionOn, zero, true, true},
-	}
-	for _, c := range cases {
-		on, explicit := NewSessionDefault(c.mode, c.path)
+		{config.SessionAuto, false, false},
+		{config.SessionOff, false, true},
+		{config.SessionOn, true, true},
+	} {
+		on, explicit := NewSessionDefault(c.mode)
 		if on != c.on || explicit != c.explicit {
-			t.Errorf("NewSessionDefault(%v, %s) = %v, %v; want %v, %v", c.mode, filepath.Base(c.path), on, explicit, c.on, c.explicit)
+			t.Errorf("NewSessionDefault(%v) = %v, %v; want %v, %v", c.mode, on, explicit, c.on, c.explicit)
 		}
 	}
 }

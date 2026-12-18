@@ -1,16 +1,24 @@
 package app
 
 import (
+	"bufio"
 	"bytes"
+	"encoding/json"
+	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/dlawregiets/kandor/internal/attach"
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/instance"
 	"github.com/dlawregiets/kandor/internal/sandbox"
+	"github.com/dlawregiets/kandor/internal/serve"
 )
 
 func call(t *testing.T, args ...string) (int, string, string) {
@@ -530,5 +538,139 @@ func TestMainDryRunExec(t *testing.T) {
 			t.Errorf("exec run mentions opencode:\n%s", out)
 			break
 		}
+	}
+}
+
+func TestAttachFailureNamesRunningInstance(t *testing.T) {
+	dir := t.TempDir()
+	if err := instance.Save(dir, instance.Info{
+		ID: "abc123", PID: os.Getpid(), Project: dir, Agent: "pi",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	err := attachFailure(dir, "abc123", errors.New("broken pipe"))
+	for _, want := range []string{"abc123", "still running", "kandor kill abc123", "broken pipe"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error is missing %q: %v", want, err)
+		}
+	}
+	err = attachFailure(dir, "dead99", errors.New("connection closed"))
+	if !strings.Contains(err.Error(), "dead99") || strings.Contains(err.Error(), "still running") {
+		t.Errorf("a dead instance was reported as running: %v", err)
+	}
+}
+
+func setupInstanceTestEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("KANDOR_HOME", t.TempDir())
+	t.Setenv("TMPDIR", t.TempDir())
+	for _, key := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
+		t.Setenv(key, t.TempDir())
+	}
+	runtimeDir := t.TempDir()
+	if err := os.Chmod(runtimeDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+}
+
+func TestMainExecExitCodeAndCleanup(t *testing.T) {
+	requireBwrap(t)
+	configFile(t, "")
+	setupInstanceTestEnv(t)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	project := t.TempDir()
+	code, out, errs := call(t, "-C", project, "exec", "--", "/bin/sh", "-c", "printf hi; exit 3")
+	if code != 3 {
+		t.Fatalf("code = %d, want 3; stderr = %q", code, errs)
+	}
+	if !strings.Contains(out, "hi") {
+		t.Errorf("stdout = %q, want hi", out)
+	}
+	if list, err := instance.List(instanceDir()); err != nil || len(list) != 0 {
+		t.Errorf("instances after exit = %v, %v; want none", list, err)
+	}
+	if entries, _ := os.ReadDir(tmp); len(entries) != 0 {
+		t.Errorf("temporary profile data was not cleaned up: %v", entries)
+	}
+}
+
+func TestMainDetachThenKill(t *testing.T) {
+	requireBwrap(t)
+	configFile(t, "")
+	setupInstanceTestEnv(t)
+	project := t.TempDir()
+	code, out, errs := call(t, "-C", project, "--detach", "exec", "--", "/bin/sleep", "30")
+	if code != 0 {
+		t.Fatalf("detach code = %d, stderr = %q", code, errs)
+	}
+	id := strings.TrimSpace(out)
+	if id == "" {
+		t.Fatalf("detach printed no id: %q", out)
+	}
+	t.Cleanup(func() {
+		if _, err := instance.Load(instanceDir(), id); err == nil {
+			_ = attach.Kill(instance.SocketPath(instanceDir(), id))
+		}
+	})
+	if list, err := instance.List(instanceDir()); err != nil || len(list) == 0 {
+		t.Fatalf("instance list after detach = %v, %v; want the new instance", list, err)
+	}
+	code, _, errs = call(t, "kill", id)
+	if code != 0 {
+		t.Fatalf("kill code = %d, stderr = %q", code, errs)
+	}
+	if list, err := instance.List(instanceDir()); err != nil || len(list) != 0 {
+		t.Errorf("instances after kill = %v, %v; want none", list, err)
+	}
+}
+
+func TestStopAfterAttachFailure(t *testing.T) {
+	dir := t.TempDir()
+	sock := filepath.Join(dir, "abc123.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	gotKill := make(chan struct{}, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		line, err := bufio.NewReader(conn).ReadBytes('\n')
+		if err == nil {
+			var ctl instance.Control
+			if json.Unmarshal(line, &ctl) == nil && ctl.Cmd == "kill" {
+				_, _ = conn.Write([]byte("{\"ok\":true}\n"))
+				gotKill <- struct{}{}
+			}
+		}
+	}()
+	if err := instance.Save(dir, instance.Info{
+		ID: "abc123", PID: os.Getpid(), Socket: sock, Project: dir, Agent: "pi",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	resp := serve.Response{ID: "abc123", Socket: sock}
+	err = stopAfterAttachFailure(dir, resp, errors.New("broken pipe"))
+	if err == nil || !strings.Contains(err.Error(), "cannot attach to instance abc123") ||
+		!strings.Contains(err.Error(), "broken pipe") || strings.Contains(err.Error(), "still running") {
+		t.Errorf("error = %v, want stopped-instance attach failure", err)
+	}
+	select {
+	case <-gotKill:
+	case <-time.After(time.Second):
+		t.Error("the failed instance was not killed")
+	}
+	// When the kill fails, the error still tells the user how to stop it.
+	_ = ln.Close()
+	err = stopAfterAttachFailure(dir, resp, errors.New("closed"))
+	if err == nil || !strings.Contains(err.Error(), "still running") || !strings.Contains(err.Error(), "kandor kill abc123") {
+		t.Errorf("fallback error = %v, want still-running hint", err)
 	}
 }

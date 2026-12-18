@@ -10,6 +10,7 @@ type File struct {
 	Mounts      MountLists              `toml:"mounts,omitempty"`
 	Env         EnvSection              `toml:"env,omitempty"`
 	Sandbox     SandboxSection          `toml:"sandbox,omitempty"`
+	Instances   InstancesSection        `toml:"instances,omitempty"`
 	Credentials CredentialsSection      `toml:"credentials,omitempty"`
 	Git         GitSection              `toml:"git,omitempty"`
 	Profile     ProfileSection          `toml:"profile,omitempty"`
@@ -37,6 +38,7 @@ type Section struct {
 	Mounts      MountLists              `toml:"mounts,omitempty"`
 	Env         EnvSection              `toml:"env,omitempty"`
 	Sandbox     SandboxSection          `toml:"sandbox,omitempty"`
+	Instances   InstancesSection        `toml:"instances,omitempty"`
 	Credentials CredentialsSection      `toml:"credentials,omitempty"`
 	Git         GitSection              `toml:"git,omitempty"`
 	Profile     ProfileSection          `toml:"profile,omitempty"`
@@ -52,6 +54,7 @@ func (s *Section) layer() *File {
 		Mounts:      s.Mounts,
 		Env:         s.Env,
 		Sandbox:     s.Sandbox,
+		Instances:   s.Instances,
 		Credentials: s.Credentials,
 		Git:         s.Git,
 		Profile:     s.Profile,
@@ -73,6 +76,11 @@ type SandboxSection struct {
 	Network     *bool           `toml:"network,omitempty"`
 	AllowUserns *bool           `toml:"allow_userns,omitempty"`
 	NewSession  *NewSessionMode `toml:"new_session,omitempty"`
+}
+
+type InstancesSection struct {
+	// DetachKey is the attach prefix (for example "ctrl-a") or "none".
+	DetachKey string `toml:"detach_key,omitempty"`
 }
 
 type CredentialsSection struct {

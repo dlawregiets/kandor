@@ -3,6 +3,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"strings"
 
@@ -24,6 +25,12 @@ type Request struct {
 	// Exec runs an arbitrary command instead of an agent.  AgentArgs is
 	// the command.
 	Exec bool
+	// Command is a kandor instance command ("list", "attach", "kill") or "";
+	// Instance holds its optional or required instance id.
+	Command  string
+	Instance string
+	// Detach starts the instance without attaching the terminal.
+	Detach bool
 }
 
 type option struct {
@@ -46,6 +53,7 @@ func options(r *Request) map[string]option {
 	o := &r.Overrides
 	dir := option{"", "requires a directory argument", func(r *Request, v string) { o.ProjectDir = v }}
 	dryRun := option{"", "", func(r *Request, _ string) { r.DryRun = true }}
+	detach := option{"", "", func(r *Request, _ string) { r.Detach = true }}
 	return map[string]option{
 		"-C":        dir,
 		"--dir":     dir,
@@ -80,6 +88,7 @@ func options(r *Request) map[string]option {
 		"--no-protect-git":  {"git.protect", "", on(&o.ProtectGit, false)},
 		"--allow-userns":    {"sandbox.allow_userns", "", on(&o.AllowUserns, true)},
 		"--new-session":     {"sandbox.new_session", "", session(config.SessionOn)},
+		"--detach-key":      {"instances.detach_key", "--detach-key requires a key name", func(r *Request, v string) { o.DetachKey = v }},
 		"--no-new-session":  {"sandbox.new_session", "", session(config.SessionOff)},
 		"--shell":           {"", "", func(r *Request, _ string) { r.Shell = true }},
 		"--init-config":     {"", "", func(r *Request, _ string) { r.InitConfig = true }},
@@ -87,6 +96,8 @@ func options(r *Request) map[string]option {
 		"--agent":           {"", "--agent requires a name", func(r *Request, v string) { r.Agent = v }},
 		"--dry-run":         dryRun,
 		"--print-command":   dryRun,
+		"-d":                detach,
+		"--detach":          detach,
 		"--verbose":         {"", "", func(r *Request, _ string) { r.Verbose = true }},
 		"-h":                {"", "", func(r *Request, _ string) { r.Help = true }},
 		"--help":            {"", "", func(r *Request, _ string) { r.Help = true }},
@@ -185,6 +196,23 @@ func execIndex(args []string, opts map[string]option) (int, bool) {
 	return -1, false
 }
 
+// subcommandIndex recognises a kandor instance command when it is the first
+// argument.
+func subcommandIndex(args []string) (string, bool) {
+	if len(args) == 0 {
+		return "", false
+	}
+	switch args[0] {
+	case "list", "ls":
+		return "list", true
+	case "attach", "at":
+		return "attach", true
+	case "kill":
+		return "kill", true
+	}
+	return "", false
+}
+
 // Parse parses args.  Parsing stops at "--" (dropped), at the first option
 // kandor does not know, or at the first positional argument; everything from
 // there is passed to the agent.  A positional argument that is an existing
@@ -195,6 +223,46 @@ func execIndex(args []string, opts map[string]option) (int, bool) {
 func Parse(args []string, isSubcommand func(string) bool) (Request, error) {
 	var r Request
 	opts := options(&r)
+	if cmd, ok := subcommandIndex(args); ok {
+		rest := args[1:]
+		hadSeparator := len(rest) > 0 && rest[0] == "--"
+		if hadSeparator {
+			rest = rest[1:]
+		}
+		if !hadSeparator && len(rest) > 0 {
+			switch rest[0] {
+			case "-h", "--help":
+				r.Help = true
+				return r, nil
+			}
+			if strings.HasPrefix(rest[0], "-") {
+				return Request{}, fmt.Errorf("unknown option for %s: %s", cmd, rest[0])
+			}
+		}
+		switch cmd {
+		case "list":
+			if len(rest) > 0 {
+				return Request{}, errors.New("list takes no arguments")
+			}
+		case "attach":
+			if len(rest) > 1 {
+				return Request{}, errors.New("attach takes at most one instance id")
+			}
+			if len(rest) == 1 {
+				if rest[0] == "" {
+					return Request{}, errors.New("attach requires a non-empty instance id")
+				}
+				r.Instance = rest[0]
+			}
+		case "kill":
+			if len(rest) != 1 || rest[0] == "" {
+				return Request{}, errors.New("kill requires an instance id")
+			}
+			r.Instance = rest[0]
+		}
+		r.Command = cmd
+		return r, nil
+	}
 	if i, ok := execIndex(args, opts); ok {
 		if err := parseInto(&r, opts, args[:i], isSubcommand); err != nil {
 			return Request{}, err

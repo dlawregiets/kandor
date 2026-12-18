@@ -51,12 +51,16 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 		ProtectGit:     true,
 		Seed:           true,
 		Profile:        "default",
+		DetachKey:      "ctrl-b",
 	}
 
 	for i, l := range layers {
 		set(&s.Network, l.Sandbox.Network)
 		set(&s.AllowUserns, l.Sandbox.AllowUserns)
 		set(&s.NewSession, l.Sandbox.NewSession)
+		if l.Instances.DetachKey != "" {
+			s.DetachKey = l.Instances.DetachKey
+		}
 		set(&s.SSH, l.Credentials.SSH)
 		set(&s.SSHAgent, l.Credentials.SSHAgent)
 		set(&s.GitCredentials, l.Credentials.GitCredentials)
@@ -109,6 +113,9 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 	set(&s.Network, o.Network)
 	set(&s.AllowUserns, o.AllowUserns)
 	set(&s.NewSession, o.NewSession)
+	if o.DetachKey != "" {
+		s.DetachKey = o.DetachKey
+	}
 	set(&s.SSH, o.SSH)
 	set(&s.SSHAgent, o.SSHAgent)
 	set(&s.GitCredentials, o.GitCredentials)

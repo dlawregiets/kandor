@@ -97,7 +97,7 @@ func deadPID(t *testing.T) int {
 	return cmd.Process.Pid
 }
 
-func staleDir(t *testing.T, tmp, name string, pid int, age time.Duration) string {
+func staleDir(_ *testing.T, tmp, name string, pid int, age time.Duration) string {
 	d := filepath.Join(tmp, name)
 	os.Mkdir(d, 0o700)
 	os.WriteFile(filepath.Join(d, "pid"), []byte(fmt.Sprintf("%d\n", pid)), 0o600)
@@ -125,6 +125,23 @@ func TestSetupRemovesStaleShared(t *testing.T) {
 		if _, err := os.Stat(d); err != nil {
 			t.Errorf("%s was removed", filepath.Base(d))
 		}
+	}
+}
+
+func TestSetupWaitDoesNotRemoveShared(t *testing.T) {
+	tmp := t.TempDir()
+	dead := staleDir(t, tmp, "kandor-shared-1000.dead", deadPID(t), 2*time.Hour)
+	l, cleanup, wait, err := SetupWithWait(config.Settings{}, host(t), "", tmp, 1000, "", effects.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	wait()
+	if _, err := os.Stat(dead); !os.IsNotExist(err) {
+		t.Errorf("stale directory was not removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(l.Config)); err != nil {
+		t.Errorf("wait removed the new shared profile: %v", err)
 	}
 }
 

@@ -17,7 +17,7 @@
 | Hostname | `kandor` |
 | User namespaces | Nested user namespaces disabled (when supported) |
 | Capabilities | All dropped; no-new-privs |
-| Terminal | `--die-with-parent`; new session when TIOCSTI is enabled |
+| Terminal | `--die-with-parent`; each instance has a private pseudo-terminal owned by its detached supervisor |
 | Git hooks and config | Read-only unless `--no-protect-git` (see below) |
 
 The host's OpenCode service credentials are not mounted. Isolated profiles
@@ -105,4 +105,12 @@ before running them on the host.
   sandbox.
 - **The agent's own permission prompts.** This wrapper isolates the process;
   it does not replace the agent's permission system. Keep using it.
+- **Other processes of the same user.** Running instances are listed in a
+  private runtime directory (`$XDG_RUNTIME_DIR/kandor`, mode 0700, with
+  files mode 0600) and each listens on a Unix socket there, outside the
+  sandbox's mounts. Any process of the same uid may use that socket to
+  attach (type into the instance's terminal) or kill it, exactly as it can
+  already control the user's terminal and processes; the peer uid is
+  checked with `SO_PEERCRED`. The socket is never exposed inside the
+  sandbox.
 
