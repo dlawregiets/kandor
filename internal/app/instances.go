@@ -35,30 +35,23 @@ func instanceDir() string {
 	return instance.Dir(runtimeDir, uid)
 }
 
-// initialTerminalSize reports the caller's terminal size and whether it is
-// interactive, so the instance starts with the right terminal modes.
-func initialTerminalSize(stdin io.Reader, stdout io.Writer) (rows, cols uint16, tty bool) {
-	rows, cols = 24, 80
-	out, _ := stdout.(*os.File)
-	in, ok := stdin.(*os.File)
-	if !ok || !pty.IsTerminal(in.Fd()) || out == nil || !pty.IsTerminal(out.Fd()) {
-		return rows, cols, false
-	}
-	for _, f := range []*os.File{out, in} {
-		if r, c, ok := pty.GetWinsize(f.Fd()); ok {
-			return r, c, true
-		}
-	}
-	return rows, cols, true
-}
-
-// stdinTerminal reports whether stdin is an interactive terminal, and its
-// size, for a detached run whose stdout may be redirected.
-func stdinTerminal(stdin io.Reader) (rows, cols uint16, tty bool) {
+// terminalSize reports the caller's terminal size and whether stdin is an
+// interactive terminal, so the instance starts with the right terminal modes.
+// Only stdin decides interactivity: with a redirected stdout such as
+// `kandor run > log` the attach client still raw-modes the terminal on stdin,
+// so the instance needs its own pseudo-terminal to echo and edit lines.  The
+// size is refined from stdout when it is a terminal too, and stays the
+// 24x80 default otherwise, as for `kandor --detach </dev/null`.
+func terminalSize(stdin io.Reader, stdout io.Writer) (rows, cols uint16, tty bool) {
 	rows, cols = 24, 80
 	in, ok := stdin.(*os.File)
 	if !ok || !pty.IsTerminal(in.Fd()) {
 		return rows, cols, false
+	}
+	if out, ok := stdout.(*os.File); ok && pty.IsTerminal(out.Fd()) {
+		if r, c, ok := pty.GetWinsize(out.Fd()); ok {
+			return r, c, true
+		}
 	}
 	if r, c, ok := pty.GetWinsize(in.Fd()); ok {
 		return r, c, true

@@ -517,12 +517,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // foreground's temporary files.  A signal during startup ends the run after
 // the instance is killed, so the deferred cleanup can run.
 func launchInstance(o output, req cli.Request, project string, detachPrefix byte, guard *runner.Guard, create serve.Request, started func(), stdin io.Reader, stdout, stderr io.Writer) int {
-	rows, cols, tty := initialTerminalSize(stdin, stdout)
+	rows, cols, tty := terminalSize(stdin, stdout)
 	if req.Detach {
 		// A detached instance is attached later, so it always gets an
 		// interactive pseudo-terminal: a stdin pipe closed at launch would
 		// make later attach input undeliverable.
-		rows, cols, _ = stdinTerminal(stdin)
 		tty = true
 	}
 	create.Project = project

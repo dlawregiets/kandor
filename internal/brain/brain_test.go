@@ -25,7 +25,7 @@ func stubExe(t *testing.T, name, body string) string {
 func TestStartInstanceParsesIDNoticesAndErrors(t *testing.T) {
 	dir := t.TempDir()
 	exe := stubExe(t, "kandor", "printf 'abc123\\n'\nprintf 'kandor: warning: widens the sandbox: env.pass\\n' >&2\n")
-	id, notices, err := startInstance(exe, dir)
+	id, notices, err := startInstance(exe, dir, "")
 	if err != nil || id != "abc123" {
 		t.Fatalf("startInstance = %q, %v, %v", id, notices, err)
 	}
@@ -35,17 +35,17 @@ func TestStartInstanceParsesIDNoticesAndErrors(t *testing.T) {
 
 	// A failed launch reports kandor's own line, not the exit status.
 	fail := stubExe(t, "fail", "printf 'kandor: error: refusing to use HOME as the project directory\\n' >&2\nexit 1\n")
-	if _, _, err := startInstance(fail, dir); err == nil || !strings.Contains(err.Error(), "refusing to use HOME") {
+	if _, _, err := startInstance(fail, dir, ""); err == nil || !strings.Contains(err.Error(), "refusing to use HOME") {
 		t.Errorf("failure error = %v", err)
 	}
 
 	// A silent launch without an id is a failure too.
 	silent := stubExe(t, "silent", "exit 0\n")
-	if _, _, err := startInstance(silent, dir); err == nil || !strings.Contains(err.Error(), "did not report an id") {
+	if _, _, err := startInstance(silent, dir, ""); err == nil || !strings.Contains(err.Error(), "did not report an id") {
 		t.Errorf("missing id error = %v", err)
 	}
 
-	if _, _, err := startInstance(filepath.Join(dir, "missing"), dir); err == nil {
+	if _, _, err := startInstance(filepath.Join(dir, "missing"), dir, ""); err == nil {
 		t.Error("a missing kandor executable did not fail")
 	}
 }
@@ -170,5 +170,38 @@ func TestPickerClearsStaleReadFailure(t *testing.T) {
 	m, _ = run(t, m, "left") // to the parent directory
 	if m.failure != "" || strings.Contains(view(m), "cannot read") {
 		t.Errorf("stale failure after a readable directory: %q", m.failure)
+	}
+}
+
+// The brain pins the arguments of the instance it starts: kandor infers the
+// rest (interactivity, pseudo-terminal) from --detach.
+// The launch must not hand the brain's terminal to the child: bubbletea reads
+// that fd too.
+func TestInstanceCommandLeavesStdinNil(t *testing.T) {
+	if cmd := instanceCommand("kandor", "/tmp/proj", "aider"); cmd.Stdin != nil {
+		t.Errorf("the child inherited stdin %T", cmd.Stdin)
+	}
+	if got := instanceCommand("kandor", "/tmp/proj", "").Args; len(got) != 4 || got[3] != "--detach" {
+		t.Errorf("args = %v", got)
+	}
+}
+
+func TestStartInstancePassesAgentArgs(t *testing.T) {
+	for _, c := range []struct{ agentName, want string }{
+		{"aider", "/dev/null notty -C /tmp/proj --agent aider --detach"},
+		{"", "/dev/null notty -C /tmp/proj --detach"},
+	} {
+		// The child must not inherit the brain's terminal: bubbletea reads it
+		// too, and the instance gets its own pseudo-terminal anyway, so stdin
+		// stays nil and the child gets /dev/null.
+		script := stubExe(t, "fake-kandor",
+			`printf '%s ' "$(readlink /proc/self/fd/0)"; if [ -t 0 ]; then printf 'tty'; else printf 'notty'; fi; printf ' %s\n' "$*"`+"\n")
+		id, _, err := startInstance(script, "/tmp/proj", c.agentName)
+		if err != nil {
+			t.Fatalf("startInstance(%q): %v", c.agentName, err)
+		}
+		if id != c.want {
+			t.Errorf("args = %q, want %q", id, c.want)
+		}
 	}
 }

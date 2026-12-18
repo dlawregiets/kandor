@@ -20,6 +20,7 @@ const (
 	screenList screen = iota
 	screenPick
 	screenConfirmCreate
+	screenPickAgent
 	screenConfirmKill
 )
 
@@ -62,6 +63,10 @@ type model struct {
 	pickSel     int
 	pending     string
 	pendingKill instance.Info
+
+	agentDefault string
+	agentList    []string
+	agentSel     int
 
 	status  string
 	notices []string
@@ -115,6 +120,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updatePick(msg)
 		case screenConfirmCreate:
 			return m.updateConfirmCreate(msg)
+		case screenPickAgent:
+			return m.updatePickAgent(msg)
 		case screenConfirmKill:
 			return m.updateConfirmKill(msg)
 		default:
@@ -235,21 +242,68 @@ func (m *model) goParent() {
 
 func (m model) chooseDir(dir string) (tea.Model, tea.Cmd) {
 	if m.sys.projectExists(dir) {
-		return m.beginCreate(dir)
+		return m.openAgentPicker(dir)
 	}
 	m.pending = dir
 	m.screen = screenConfirmCreate
 	return m, nil
 }
 
-func (m model) beginCreate(dir string) (tea.Model, tea.Cmd) {
+// openAgentPicker offers the default agent plus every known and configured
+// agent for dir.
+func (m model) openAgentPicker(dir string) (tea.Model, tea.Cmd) {
+	def, known, err := m.sys.agentChoices(dir)
+	if err != nil {
+		m.screen = screenList
+		m.status = ""
+		m.failure = "cannot read the agent configuration: " + err.Error()
+		return m, nil
+	}
+	m.pending = dir
+	m.agentDefault = def
+	m.agentList = known
+	m.agentSel = 0
+	m.screen = screenPickAgent
+	return m, nil
+}
+
+func (m model) updatePickAgent(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "up", "k":
+		if m.agentSel > 0 {
+			m.agentSel--
+		}
+	case "down", "j":
+		if m.agentSel < len(m.agentList) {
+			m.agentSel++
+		}
+	case "enter":
+		agentName := ""
+		if m.agentSel > 0 {
+			agentName = m.agentList[m.agentSel-1]
+		}
+		return m.beginCreate(m.pending, agentName)
+	case "esc":
+		m.screen = screenPick
+		m.loadDir(m.pending)
+	case "q":
+		return m, tea.Quit
+	}
+	return m, nil
+}
+
+func (m model) beginCreate(dir, agentName string) (tea.Model, tea.Cmd) {
 	m.screen = screenList
 	m.failure = ""
-	m.status = "starting an instance in " + shortenHome(dir) + "…"
+	with := ""
+	if agentName != "" {
+		with = " with " + agentName
+	}
+	m.status = "starting an instance" + with + " in " + shortenHome(dir) + "…"
 	m.pending = ""
 	create := m.sys.create
 	return m, func() tea.Msg {
-		id, notices, err := create(dir)
+		id, notices, err := create(dir, agentName)
 		return createdMsg{id: id, notices: notices, err: err}
 	}
 }
@@ -298,7 +352,7 @@ func (m model) handleInitDone(msg initDoneMsg) (tea.Model, tea.Cmd) {
 		m.status = ""
 		return m, nil
 	}
-	return m.beginCreate(msg.dir)
+	return m.openAgentPicker(msg.dir)
 }
 
 func (m model) updateConfirmCreate(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
@@ -309,7 +363,7 @@ func (m model) updateConfirmCreate(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.status = "creating .kandor.toml…"
 		return m, m.sys.initProject(m.pending)
 	case "n", "N":
-		return m.beginCreate(m.pending)
+		return m.openAgentPicker(m.pending)
 	case "esc":
 		m.screen = screenPick
 	case "q":

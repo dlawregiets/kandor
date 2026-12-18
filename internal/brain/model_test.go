@@ -14,18 +14,22 @@ import (
 )
 
 type fake struct {
-	instances   []instance.Info
-	listErr     error
-	newID       string
-	createErr   error
-	killErr     error
-	initErr     error
-	notices     []string
-	attached    []string
-	createdDirs []string
-	killed      []string
-	inited      []string
-	hasProject  map[string]bool
+	instances     []instance.Info
+	listErr       error
+	newID         string
+	createErr     error
+	killErr       error
+	initErr       error
+	notices       []string
+	attached      []string
+	createdDirs   []string
+	createdAgents []string
+	killed        []string
+	inited        []string
+	hasProject    map[string]bool
+	defaultAgent  string
+	knownAgents   []string
+	agentsErr     error
 }
 
 func fakeSystem(f *fake) system {
@@ -46,8 +50,23 @@ func fakeSystem(f *fake) system {
 			err := f.initErr
 			return func() tea.Msg { return initDoneMsg{dir: dir, err: err} }
 		},
-		create: func(dir string) (string, []string, error) {
+		agentChoices: func(dir string) (string, []string, error) {
+			if f.agentsErr != nil {
+				return "", nil, f.agentsErr
+			}
+			def := f.defaultAgent
+			if def == "" {
+				def = "opencode"
+			}
+			known := f.knownAgents
+			if known == nil {
+				known = []string{"opencode", "pi"}
+			}
+			return def, known, nil
+		},
+		create: func(dir, agentName string) (string, []string, error) {
 			f.createdDirs = append(f.createdDirs, dir)
+			f.createdAgents = append(f.createdAgents, agentName)
 			if f.createErr != nil {
 				return "", nil, f.createErr
 			}
@@ -197,17 +216,25 @@ func TestCreateFlowWithAndWithoutProjectFile(t *testing.T) {
 		t.Errorf("confirm view:\n%s", got)
 	}
 
-	// Skipping the project file offers --init-project first, then creates.
-	m, cmd := run(t, m, "n")
+	// Skipping the project file goes to the agent picker, then creates with
+	// the default agent.
+	m, _ = run(t, m, "n")
+	if m.screen != screenPickAgent || m.pending != empty {
+		t.Fatalf("agent picker: screen = %v pending = %q", m.screen, m.pending)
+	}
+	if got := view(m); !strings.Contains(got, "Default (opencode)") || !strings.Contains(got, "pi") {
+		t.Errorf("agent view:\n%s", got)
+	}
+	m, cmd := run(t, m, "enter")
 	if cmd == nil {
-		t.Fatal("skip returned no create command")
+		t.Fatal("agent picker returned no create command")
 	}
 	created, ok := cmd().(createdMsg)
 	if !ok || created.err != nil || created.id != "new123" {
 		t.Fatalf("create message = %+v", cmd())
 	}
-	if len(f.createdDirs) != 1 || f.createdDirs[0] != empty {
-		t.Errorf("createdDirs = %v", f.createdDirs)
+	if len(f.createdDirs) != 1 || f.createdDirs[0] != empty || f.createdAgents[0] != "" {
+		t.Errorf("created %v with %v, want default agent", f.createdDirs, f.createdAgents)
 	}
 	m, cmd = send(t, m, created)
 	if m.screen != screenList || !strings.Contains(m.status, "started new123") {
@@ -217,7 +244,9 @@ func TestCreateFlowWithAndWithoutProjectFile(t *testing.T) {
 		t.Errorf("created instance was not attached: %v", f.attached)
 	}
 
-	// Answering yes runs kandor --init-project, then creates.
+	// Answering yes runs kandor --init-project, then offers the agents
+	// configured for that directory; picking one passes --agent.
+	f.knownAgents = []string{"aider", "opencode", "pi"}
 	m, _ = run(t, m, "n")
 	m, _ = run(t, m, "down")
 	m, _ = run(t, m, "down")
@@ -227,17 +256,75 @@ func TestCreateFlowWithAndWithoutProjectFile(t *testing.T) {
 	if cmd == nil || len(f.inited) != 1 || f.inited[0] != empty {
 		t.Fatalf("initProject not scheduled: %v", f.inited)
 	}
-	m, cmd = send(t, m, cmd())
+	m, _ = send(t, m, cmd())
+	if m.screen != screenPickAgent {
+		t.Fatalf("after init: screen = %v", m.screen)
+	}
+	m, _ = run(t, m, "down") // Default -> aider
+	m, cmd = run(t, m, "enter")
 	if cmd == nil {
-		t.Fatal("init did not lead to a create")
+		t.Fatal("agent picker returned no create command")
 	}
 	created, ok = cmd().(createdMsg)
 	if !ok || created.err != nil || len(f.createdDirs) != 2 || f.createdDirs[1] != empty {
 		t.Fatalf("created = %+v dirs = %v", created, f.createdDirs)
 	}
+	if len(f.createdAgents) != 2 || f.createdAgents[1] != "aider" {
+		t.Errorf("createdAgents = %v, want aider", f.createdAgents)
+	}
 	m, _ = send(t, m, created)
 	if m.failure != "" {
 		t.Errorf("failure after init = %q", m.failure)
+	}
+}
+
+func TestAgentPickerProjectAgentsAndBack(t *testing.T) {
+	root := t.TempDir()
+	proj := filepath.Join(root, "proj")
+	if err := os.Mkdir(proj, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+	f := &fake{newID: "new123", hasProject: map[string]bool{proj: true}, defaultAgent: "pi", knownAgents: []string{"aider", "pi"}}
+	m := newModel(fakeSystem(f))
+	m, _ = run(t, m, "n")
+	m, _ = run(t, m, "down")
+	m, _ = run(t, m, "down") // proj
+	m, _ = run(t, m, "enter")
+	m, _ = run(t, m, "enter") // use this directory; project file exists
+	if m.screen != screenPickAgent {
+		t.Fatalf("screen = %v, want agent picker", m.screen)
+	}
+	if got := view(m); !strings.Contains(got, "Default (pi)") || !strings.Contains(got, "aider") {
+		t.Errorf("agent view:\n%s", got)
+	}
+	m, _ = run(t, m, "esc")
+	if m.screen != screenPick || m.pickDir != proj {
+		t.Fatalf("esc from agent picker: screen = %v dir = %q", m.screen, m.pickDir)
+	}
+	m, _ = run(t, m, "enter") // agent picker again
+	m, _ = run(t, m, "down")
+	m, cmd := run(t, m, "enter")
+	if cmd == nil {
+		t.Fatal("no create command")
+	}
+	if msg, ok := cmd().(createdMsg); !ok || msg.err != nil {
+		t.Fatalf("create message = %+v", cmd())
+	}
+	if len(f.createdAgents) != 1 || f.createdAgents[0] != "aider" {
+		t.Errorf("createdAgents = %v, want aider", f.createdAgents)
+	}
+}
+
+func TestAgentChoicesError(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	f := &fake{hasProject: map[string]bool{dir: true}, agentsErr: fmt.Errorf("bad config")}
+	m := newModel(fakeSystem(f))
+	m, _ = run(t, m, "n")
+	m, _ = run(t, m, "enter")
+	if m.screen != screenList || !strings.Contains(m.failure, "cannot read the agent configuration") {
+		t.Errorf("screen = %v failure = %q", m.screen, m.failure)
 	}
 }
 
@@ -248,7 +335,8 @@ func TestCreateErrorAndInitError(t *testing.T) {
 	m := newModel(fakeSystem(f))
 	m, _ = run(t, m, "n")
 	m, _ = run(t, m, "enter") // choose dir; no project file
-	m, cmd := run(t, m, "n")
+	m, _ = run(t, m, "n")     // skip .kandor.toml
+	m, cmd := run(t, m, "enter")
 	if cmd == nil {
 		t.Fatal("no create command")
 	}
