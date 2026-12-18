@@ -294,6 +294,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		label = "shell"
 	}
 
+	resolve := func(env, fallback string) string {
+		if v := os.Getenv(env); v != "" {
+			return paths.ResolveMaybe(v, cwd)
+		}
+		return paths.ResolveMaybe(fallback, cwd)
+	}
+	host := profile.XDG{
+		Config: resolve("XDG_CONFIG_HOME", filepath.Join(home, ".config")),
+		Data:   resolve("XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
+		State:  resolve("XDG_STATE_HOME", filepath.Join(home, ".local", "state")),
+		Cache:  resolve("XDG_CACHE_HOME", filepath.Join(home, ".cache")),
+	}
+	logPath := filepath.Join(host.State, "kandor", "instances.log")
+
 	if s.Unsandboxed {
 		// No sandbox: launch the agent with the host environment, as a
 		// shell in the project would.
@@ -316,21 +330,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			Agent:       label,
 			InstanceDir: instanceDir(),
 			DetachKey:   s.DetachKey,
+			LogPath:     logPath,
 		}, nil, stdin, stdout, stderr)
 	}
 
-	resolve := func(env, fallback string) string {
-		if v := os.Getenv(env); v != "" {
-			return paths.ResolveMaybe(v, cwd)
-		}
-		return paths.ResolveMaybe(fallback, cwd)
-	}
-	host := profile.XDG{
-		Config: resolve("XDG_CONFIG_HOME", filepath.Join(home, ".config")),
-		Data:   resolve("XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
-		State:  resolve("XDG_STATE_HOME", filepath.Join(home, ".local", "state")),
-		Cache:  resolve("XDG_CACHE_HOME", filepath.Join(home, ".cache")),
-	}
 	kandorHome := ""
 	if v := os.Getenv("KANDOR_HOME"); v != "" {
 		kandorHome = paths.ResolveMaybe(v, cwd)
@@ -505,7 +508,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		Git:         mounts.Git,
 		DetachKey:   s.DetachKey,
 		SharedPID:   sharedPID,
-		LogPath:     filepath.Join(host.State, "kandor", "instances.log"),
+		LogPath:     logPath,
 	}, func() { cleanupNeeded = false }, stdin, stdout, stderr)
 }
 
@@ -516,13 +519,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 func launchInstance(o output, req cli.Request, project string, detachPrefix byte, guard *runner.Guard, create serve.Request, started func(), stdin io.Reader, stdout, stderr io.Writer) int {
 	rows, cols, tty := initialTerminalSize(stdin, stdout)
 	if req.Detach {
-		// A detached run never attaches, so redirected stdout must not turn
-		// off the terminal on stdin.
-		rows, cols, tty = stdinTerminal(stdin)
+		// A detached instance is attached later, so it always gets an
+		// interactive pseudo-terminal: a stdin pipe closed at launch would
+		// make later attach input undeliverable.
+		rows, cols, _ = stdinTerminal(stdin)
+		tty = true
 	}
 	create.Project = project
 	create.Rows, create.Cols, create.Tty = rows, cols, tty
-	create.StdinEOF = req.Detach && !tty
 	resp, err := serve.Start(create)
 	if err != nil {
 		return o.fail(err)

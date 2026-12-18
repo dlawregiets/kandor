@@ -10,6 +10,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/dlawregiets/kandor/internal/attach"
 )
 
 var (
@@ -74,11 +76,22 @@ func (m model) render() string {
 
 func (m model) titleLine() string {
 	count := fmt.Sprintf("%d running", len(m.instances))
-	detach := "detach key off"
-	if m.sys.prefix != 0 {
-		detach = "detach: Ctrl-" + string(rune('a'+m.sys.prefix-1)) + " d"
+	// attach uses the key recorded with the instance, so the header must too.
+	key := m.sys.detachKey
+	if len(m.instances) > 0 {
+		key = m.instances[m.sel].DetachKey
 	}
-	return styleTitle.Render(" KANDOR BRAIN ") + " " + styleSubtitle.Render(count+"  ·  "+detach)
+	return styleTitle.Render(" KANDOR BRAIN ") + " " + styleSubtitle.Render(count+"  ·  "+detachLabel(key))
+}
+
+// detachLabel names the detach key recorded for the instance that attach
+// would use next, for example "detach: Ctrl-a d".
+func detachLabel(key string) string {
+	prefix, err := attach.ParsePrefix(key)
+	if err != nil || prefix == 0 {
+		return "detach key off"
+	}
+	return "detach: Ctrl-" + string(rune('a'+prefix-1)) + " d"
 }
 
 func (m model) listPanel(width, height int) string {

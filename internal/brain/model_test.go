@@ -10,7 +10,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/dlawregiets/kandor/internal/attach"
 	"github.com/dlawregiets/kandor/internal/instance"
 )
 
@@ -31,9 +30,9 @@ type fake struct {
 
 func fakeSystem(f *fake) system {
 	return system{
-		instDir: "/run/kandor",
-		prefix:  attach.DefaultPrefix,
-		list:    func() ([]instance.Info, error) { return f.instances, f.listErr },
+		instDir:   "/run/kandor",
+		detachKey: "",
+		list:      func() ([]instance.Info, error) { return f.instances, f.listErr },
 		kill: func(socket string) error {
 			f.killed = append(f.killed, socket)
 			return f.killErr

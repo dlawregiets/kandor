@@ -32,8 +32,9 @@ type createdMsg struct {
 }
 
 type attachedMsg struct {
-	id  string
-	err error
+	id      string
+	notices []string
+	err     error
 }
 
 type initDoneMsg struct {
@@ -181,6 +182,7 @@ func (m *model) loadDir(dir string) {
 		m.pickSubs = nil
 		return
 	}
+	m.failure = ""
 	subs := make([]string, 0, len(entries))
 	for _, e := range entries {
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") {
@@ -270,6 +272,11 @@ func (m model) handleCreated(msg createdMsg) (tea.Model, tea.Cmd) {
 
 func (m model) handleAttached(msg attachedMsg) (tea.Model, tea.Cmd) {
 	m.reload()
+	if len(msg.notices) > 0 {
+		// Keep the notices a just-created instance reported when attach
+		// printed none of its own.
+		m.notices = msg.notices
+	}
 	if msg.err != nil {
 		m.failure = "attach failed: " + msg.err.Error()
 		m.status = ""

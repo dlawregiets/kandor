@@ -38,12 +38,11 @@ func Run(instDir string, in io.Reader, out, errw io.Writer) int {
 		_, _ = fmt.Fprintf(errw, "kandor: error: %v\n", err)
 		return 1
 	}
-	prefix, err := attach.ParsePrefix(file.Instances.DetachKey)
-	if err != nil {
+	if _, err := attach.ParsePrefix(file.Instances.DetachKey); err != nil {
 		_, _ = fmt.Fprintf(errw, "kandor: error: %v\n", err)
 		return 1
 	}
-	m := newModel(newSystem(instDir, prefix))
+	m := newModel(newSystem(instDir, file.Instances.DetachKey))
 	p := tea.NewProgram(m, tea.WithInput(fin), tea.WithOutput(fout))
 	if _, err := p.Run(); err != nil {
 		_, _ = fmt.Fprintf(errw, "kandor: error: %v\n", err)
@@ -52,18 +51,20 @@ func Run(instDir string, in io.Reader, out, errw io.Writer) int {
 	return 0
 }
 
+// procComm is the PID 1 command name; tests point it at a stub file.
+var procComm = "/proc/1/comm"
+
 // insideSandbox reports whether this process runs inside a bubblewrap
 // sandbox: kandor's sandbox makes bwrap PID 1.
 func insideSandbox() bool {
-	comm, err := os.ReadFile("/proc/1/comm")
+	comm, err := os.ReadFile(procComm)
 	return err == nil && strings.TrimSpace(string(comm)) == "bwrap"
 }
 
 // system is the host side of the brain.  Tests replace its functions.
 type system struct {
-	instDir string
-	prefix  byte
-	exe     string
+	instDir   string
+	detachKey string
 
 	list          func() ([]instance.Info, error)
 	kill          func(socket string) error
@@ -74,17 +75,24 @@ type system struct {
 	projectExists func(dir string) bool
 }
 
-func newSystem(instDir string, prefix byte) system {
+func newSystem(instDir, detachKey string) system {
 	exe, _ := os.Executable()
 	return system{
-		instDir: instDir,
-		prefix:  prefix,
-		exe:     exe,
-		list:    func() ([]instance.Info, error) { return instance.List(instDir) },
-		kill:    attach.Kill,
+		instDir:   instDir,
+		detachKey: detachKey,
+		list:      func() ([]instance.Info, error) { return instance.List(instDir) },
+		kill:      attach.Kill,
 		attach: func(id string) tea.Cmd {
-			return tea.Exec(&attachSession{instDir: instDir, id: id, prefix: prefix}, func(err error) tea.Msg {
-				return attachedMsg{id: id, err: err}
+			// As a child process, the attach client owns its terminal, its
+			// input reader and its own holding of the instance's detach key.
+			// Its stderr is collected, so the TUI can show the warnings and
+			// errors the child printed before the terminal came back.
+			var noise bytes.Buffer
+			cmd := exec.Command(exe, "attach", id)
+			cmd.Stderr = &noise
+			cmd.Env = append(os.Environ(), "KANDOR_NO_SUSPEND=1")
+			return tea.ExecProcess(cmd, func(err error) tea.Msg {
+				return attachResult(id, noise.String(), err)
 			})
 		},
 		initProject: func(dir string) tea.Cmd {
@@ -104,29 +112,31 @@ func newSystem(instDir string, prefix byte) system {
 	}
 }
 
-// attachSession is a tea.ExecCommand that attaches the terminal to one
-// instance in-process.  The detach notice is swallowed; the TUI reports the
-// outcome after the terminal is handed back.
-type attachSession struct {
-	instDir        string
-	id             string
-	prefix         byte
-	stdin          io.Reader
-	stdout, stderr io.Writer
-}
-
-func (a *attachSession) SetStdin(r io.Reader)  { a.stdin = r }
-func (a *attachSession) SetStdout(w io.Writer) { a.stdout = w }
-func (a *attachSession) SetStderr(w io.Writer) { a.stderr = w }
-
-func (a *attachSession) Run() error {
-	info, err := instance.Load(a.instDir, a.id)
-	if err != nil {
-		return err
+// attachResult turns the attach child's exit status and stderr into the
+// message the TUI shows.  An instance's own exit code is not an attach
+// failure; kandor's own error line, or a killed client, is.
+func attachResult(id, stderr string, err error) attachedMsg {
+	msg := attachedMsg{id: id}
+	for line := range strings.Lines(stderr) {
+		line = strings.TrimSpace(line)
+		if line == "" || line == "kandor: detached (instance still running)" {
+			// The status line already says the instance is still running.
+			continue
+		}
+		if text, ok := strings.CutPrefix(line, "kandor: error: "); ok {
+			msg.err = errors.New(text)
+			continue
+		}
+		msg.notices = append(msg.notices, strings.TrimPrefix(line, "kandor: "))
 	}
-	var noise bytes.Buffer
-	_, err = attach.Run(info.Socket, a.prefix, a.stdin, a.stdout, &noise)
-	return err
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() >= 0 {
+		err = nil
+	}
+	if msg.err == nil {
+		msg.err = err
+	}
+	return msg
 }
 
 // startInstance launches a detached kandor in dir and returns its instance
@@ -136,13 +146,7 @@ func startInstance(exe, dir string) (string, []string, error) {
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		var notices []string
-		for line := range strings.Lines(errb.String()) {
-			if line = strings.TrimSpace(line); line != "" {
-				notices = append(notices, strings.TrimPrefix(line, "kandor: error: "))
-			}
-		}
-		if len(notices) > 0 {
+		if notices := noticeLines(errb.String()); len(notices) > 0 {
 			return "", nil, errors.New(strings.Join(notices, "; "))
 		}
 		return "", nil, err
@@ -151,11 +155,18 @@ func startInstance(exe, dir string) (string, []string, error) {
 	if id == "" {
 		return "", nil, errors.New("the new instance did not report an id")
 	}
-	var notices []string
-	for line := range strings.Lines(errb.String()) {
+	return id, noticeLines(errb.String()), nil
+}
+
+// noticeLines splits kandor's stderr into one-line notices without the
+// "kandor: " and "error: " prefixes.
+func noticeLines(s string) []string {
+	var lines []string
+	for line := range strings.Lines(s) {
 		if line = strings.TrimSpace(line); line != "" {
-			notices = append(notices, strings.TrimPrefix(line, "kandor: "))
+			line = strings.TrimPrefix(strings.TrimPrefix(line, "kandor: "), "error: ")
+			lines = append(lines, line)
 		}
 	}
-	return id, notices, nil
+	return lines
 }

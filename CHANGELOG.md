@@ -16,9 +16,18 @@ Sections that `make changelog` added come from commit subjects.
   the device mode bits do not grant the sandbox uid/gid access
 - tmux-style instances: detached supervisors with `kandor list`, `kandor
   attach`, `kandor kill`, scrollback replay and a configurable detach key
+- `kandor brain`: a host-side terminal UI to list, create and attach to
+  instances; it refuses to run inside a sandbox
+
+### Changed
+
+- `--detach` instances always get a pseudo-terminal, so they can be attached
+  later; a detached command that read stdin no longer sees EOF at launch
 
 ### Fixed
 
+- Write `instances.log` for unsandboxed instances too, and keep starting
+  instances when the log directory cannot be written
 - Keep attached clients, concurrent instance starts and key input after the
   detach prefix from stalling or corrupting instance sessions
 

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/dlawregiets/kandor/internal/instance"
@@ -172,6 +173,20 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 				}
 			}
 			return nil
+		}
+		// No shell job owns the client when a parent such as kandor brain
+		// runs it: nothing could resume a stopped client, so Ctrl-z says so on
+		// the terminal and leaves the client attached.
+		// shortcut: the notice can split a frame the output loop is writing,
+		// and the agent's next redraw may overprint it; upgrade with a status
+		// channel if that garbling matters.
+		if os.Getenv("KANDOR_NO_SUSPEND") != "" {
+			suspendLocal = func() error {
+				termMu.Lock()
+				defer termMu.Unlock()
+				fmt.Fprintln(out, "kandor: Ctrl-z suspend is off inside kandor brain; use the detach key")
+				return nil
+			}
 		}
 	}
 
@@ -427,6 +442,14 @@ func writeAll(w io.Writer, p []byte) error {
 	return nil
 }
 
+// killWait bounds how long Kill waits for the supervisor to confirm the
+// stop.  A shutdown can legitimately take over half a minute (child kill,
+// replay and flush waits), so the deadline sits well above that; a wedged
+// supervisor (a child stuck in D state) must not block kill forever.
+//
+// Tests lower it.
+var killWait = time.Minute
+
 // Kill asks the instance listening on socket to stop its sandbox and waits
 // until the supervisor has finished cleaning up.
 func Kill(socket string) error {
@@ -443,6 +466,7 @@ func Kill(socket string) error {
 	if _, err := conn.Write(append(ctl, '\n')); err != nil {
 		return err
 	}
+	_ = conn.SetReadDeadline(time.Now().Add(killWait))
 	line, err := bufio.NewReader(conn).ReadBytes('\n')
 	if err != nil {
 		return fmt.Errorf("instance did not confirm the stop: %w", err)
