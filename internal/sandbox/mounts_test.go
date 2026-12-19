@@ -391,6 +391,19 @@ func TestMountsWorktreeExistingPathRefused(t *testing.T) {
 	}
 }
 
+func TestMountsWorktreeBaseNotADirectory(t *testing.T) {
+	e := newEnv(t)
+	_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)
+	base := filepath.Join(e.home, "notes.txt")
+	if err := os.WriteFile(base, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.in.Settings.WorktreeBase = base
+	if err := e.buildErr(t); !strings.Contains(err.Error(), "cannot inspect worktree directory") {
+		t.Errorf("err = %q", err)
+	}
+}
+
 func TestMountsWorktreeBeforeExtraMounts(t *testing.T) {
 	e := newEnv(t)
 	_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)

@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -293,6 +294,8 @@ func mountWorktree(p *Plan, in Input) error {
 		if !st.IsDir() {
 			return fmt.Errorf("worktree directory %s exists but is not a directory", dir)
 		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("cannot inspect worktree directory %s: %v", dir, err)
 	}
 	if in.fx().Planning() && !isDir(dir) {
 		in.Warn(fmt.Sprintf("dry run: %s does not exist yet; a real run creates it", dir))
