@@ -106,6 +106,19 @@ func TestRunWithForegroundEnvTakesAndRestoresForeground(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	waitDone := make(chan struct{})
+	var waitErr error
+	go func() {
+		waitErr = cmd.Wait()
+		close(waitDone)
+	}()
+	reaped := false
+	t.Cleanup(func() {
+		if !reaped {
+			_ = cmd.Process.Kill()
+			<-waitDone
+		}
+	})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		fg, err := pty.ForegroundPgrp(master.Fd())
@@ -120,8 +133,14 @@ func TestRunWithForegroundEnvTakesAndRestoresForeground(t *testing.T) {
 	if _, err := master.Write([]byte{0x02, 'd'}); err != nil {
 		t.Fatal(err)
 	}
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("session helper failed: %v", err)
+	select {
+	case <-waitDone:
+		reaped = true
+		if waitErr != nil {
+			t.Fatalf("session helper failed: %v", waitErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the attach client did not exit after the detach key")
 	}
 	<-done
 }
