@@ -44,7 +44,7 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 	if err != nil {
 		return Settings{}, err
 	}
-	if err := checkAgentPaths(layers, home); err != nil {
+	if err := checkAgentPaths(layers, home, getenv); err != nil {
 		return Settings{}, err
 	}
 
@@ -282,7 +282,7 @@ func envSpecs(pass []string, set map[string]string) []EnvSpec {
 
 // checkAgentPaths rejects empty paths and paths listed under two state modes
 // of the same agent, after home expansion.
-func checkAgentPaths(layers []*File, home string) error {
+func checkAgentPaths(layers []*File, home string, getenv func(string) string) error {
 	for _, l := range layers {
 		names := make([]string, 0, len(l.Agents))
 		for name := range l.Agents {
@@ -304,7 +304,7 @@ func checkAgentPaths(layers []*File, home string) error {
 					if raw == "" {
 						return fmt.Errorf("agents.%s: empty path in %s", name, m.mode)
 					}
-					exp := paths.Expand(raw, home)
+					exp := paths.ExpandEnv(raw, home, getenv)
 					if prev, ok := seen[exp]; ok {
 						return fmt.Errorf("agents.%s: %q is listed in both %s and %s", name, exp, prev, m.mode)
 					}

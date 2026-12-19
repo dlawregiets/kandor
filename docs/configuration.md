@@ -129,9 +129,10 @@ binary = "/opt/opencode/bin/opencode"   # KANDOR_BIN overrides it
 read_only = []
 ```
 
-Paths may start with `~` or `$HOME`. Unknown sections, keys and agent names,
-and values of the wrong type, are errors, so a typo cannot silently change
-the sandbox.
+Mount paths and agent state paths expand a leading `~` and environment
+variables (`$NAME` and `${NAME}`). An unset or empty variable stays in
+place as written. Unknown sections, keys and agent names, and values of the
+wrong type, are errors, so a typo cannot silently change the sandbox.
 
 ### Per-project configuration
 

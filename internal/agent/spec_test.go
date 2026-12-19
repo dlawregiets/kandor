@@ -251,6 +251,25 @@ func TestMaterializeDryRunCopiesNothing(t *testing.T) {
 	}
 }
 
+func TestMaterializeEnvExpansion(t *testing.T) {
+	home := testHome(t)
+	configHome := filepath.Join(home, "xdg")
+	if err := os.MkdirAll(filepath.Join(configHome, "git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	var warnings []string
+	binds := materialize(Spec{ReadOnly: []string{"$XDG_CONFIG_HOME/git"}}, t.TempDir(), t.TempDir(),
+		paths.Host{Home: home}, effects.Real{}, false, func(w string) { warnings = append(warnings, w) })
+	want := filepath.Join(configHome, "git")
+	if len(binds) != 1 || binds[0].Src != want || binds[0].Dest != want || binds[0].Writable {
+		t.Errorf("binds = %+v, want read-only bind %s", binds, want)
+	}
+	if len(warnings) != 0 {
+		t.Errorf("warnings = %v", warnings)
+	}
+}
+
 func TestMaterializeParentBeforeChild(t *testing.T) {
 	home := testHome(t)
 	store := t.TempDir()

@@ -24,8 +24,8 @@ func Expand(p, home string) string {
 
 // ExpandEnv expands a leading "~" and environment variables ("$NAME" and
 // "${NAME}") in p.  home replaces ~ and $HOME; getenv supplies the other
-// variables.  Undefined variables stay in place so the path is reported as
-// written rather than silently mounting somewhere else.
+// variables.  Unset or empty variables stay in place so the path is reported
+// as written rather than silently mounting somewhere else.
 func ExpandEnv(p, home string, getenv func(string) string) string {
 	tilde := p == "~" || strings.HasPrefix(p, "~/")
 	var b strings.Builder

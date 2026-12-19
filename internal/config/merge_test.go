@@ -326,6 +326,17 @@ func TestMergeDoesNotMutateSection(t *testing.T) {
 	}
 }
 
+func TestMergeAgentPathEnvConflict(t *testing.T) {
+	user := &File{Agents: map[string]AgentSection{"pi": {Paths: AgentPaths{
+		Share: []string{"$BASE/x"},
+		RO:    []string{"${BASE}/x"},
+	}}}}
+	_, err := Merge(user, nil, Overrides{}, "pi", "/h", "/cwd", env(map[string]string{"BASE": "/opt/base"}))
+	if err == nil || !strings.Contains(err.Error(), `agents.pi: "/opt/base/x" is listed in both share and ro`) {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestMergeAgentPathErrors(t *testing.T) {
 	user := &File{Agents: map[string]AgentSection{"pi": {Paths: AgentPaths{Share: []string{""}}}}}
 	if _, err := Merge(user, nil, Overrides{}, "pi", "/h", "/cwd", env(nil)); err == nil ||
