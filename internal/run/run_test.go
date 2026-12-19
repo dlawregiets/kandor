@@ -37,7 +37,7 @@ func TestGuardRespectsIgnoredSignals(t *testing.T) {
 	defer g.Stop()
 	go func() {
 		time.Sleep(300 * time.Millisecond)
-		syscall.Kill(os.Getpid(), syscall.SIGHUP)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGHUP)
 	}()
 	if code := g.Child([]string{"sh", "-c", "sleep 1; exit 0"}, nil); code != 0 {
 		t.Errorf("exit code = %d, want 0: an ignored SIGHUP was forwarded", code)
@@ -49,7 +49,7 @@ func TestGuardForwardsTerm(t *testing.T) {
 	defer g.Stop()
 	go func() {
 		time.Sleep(300 * time.Millisecond)
-		syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	}()
 	if code := g.Child([]string{"sh", "-c", "sleep 5"}, nil); code != 143 {
 		t.Errorf("exit code = %d, want 143", code)
@@ -63,7 +63,7 @@ func TestGuardForwardsInt(t *testing.T) {
 	defer g.Stop()
 	go func() {
 		time.Sleep(300 * time.Millisecond)
-		syscall.Kill(os.Getpid(), syscall.SIGINT)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGINT)
 	}()
 	if code := g.Child([]string{"sh", "-c", "sleep 5"}, nil); code != 130 {
 		t.Errorf("exit code = %d, want 130", code)
@@ -76,7 +76,7 @@ func TestGuardPendingBeforeChild(t *testing.T) {
 	if _, ok := g.Pending(); ok {
 		t.Fatal("Pending reported a signal before any arrived")
 	}
-	syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		if sig, ok := g.Pending(); ok {
@@ -112,7 +112,7 @@ func TestChildDoesNotInheritFDs(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	defer syscall.Close(fd)
+	defer func() { _ = syscall.Close(fd) }()
 	check := []string{"sh", "-c", fmt.Sprintf("test ! -e /proc/self/fd/%d", fd)}
 	if code := Child(check, nil); code == 0 {
 		t.Fatalf("precondition: fd %d without O_CLOEXEC should leak before MarkInheritedFDsCloseOnExec", fd)

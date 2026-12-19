@@ -40,8 +40,8 @@ func TestSignalForeground(t *testing.T) {
 	}
 	var reaped bool
 	t.Cleanup(func() {
-		master.Close()
-		slave.Close()
+		_ = master.Close()
+		_ = slave.Close()
 	})
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperWinchChild$")
 	cmd.Env = append(os.Environ(), "KANDOR_PTY_HELPER=1")

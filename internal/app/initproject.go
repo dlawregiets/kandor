@@ -54,7 +54,7 @@ func initProject(projDir string, user *config.File, agent string, stdin io.Reade
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		return fmt.Errorf("cannot write project configuration: %s", path)
 	}
-	fmt.Fprintf(stderr, "kandor: created %s\n", path)
+	_, _ = fmt.Fprintf(stderr, "kandor: created %s\n", path)
 	return nil
 }
 
@@ -88,7 +88,7 @@ func addGitignore(projDir string, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("cannot write %s", path)
 	}
-	fmt.Fprintf(stderr, "kandor: added %s to %s\n", config.ProjectFileName, path)
+	_, _ = fmt.Fprintf(stderr, "kandor: added %s to %s\n", config.ProjectFileName, path)
 	return nil
 }
 
@@ -105,17 +105,17 @@ func promptSections(sections map[string]config.Section, stdin io.Reader, stderr 
 	}
 	sort.Strings(names)
 	if len(names) == 0 {
-		fmt.Fprintln(stderr, "kandor: no optional sections defined in the user configuration; writing an empty include list")
+		_, _ = fmt.Fprintln(stderr, "kandor: no optional sections defined in the user configuration; writing an empty include list")
 		return nil
 	}
-	fmt.Fprintln(stderr, "kandor: sections in the user configuration:")
+	_, _ = fmt.Fprintln(stderr, "kandor: sections in the user configuration:")
 	for _, name := range names {
-		fmt.Fprintf(stderr, "kandor:   %s: %s\n", name, describeSection(sections[name]))
+		_, _ = fmt.Fprintf(stderr, "kandor:   %s: %s\n", name, describeSection(sections[name]))
 	}
 	sc := bufio.NewScanner(stdin)
 	var included []string
 	for _, name := range names {
-		fmt.Fprintf(stderr, "kandor: include %q? [y/N] ", name)
+		_, _ = fmt.Fprintf(stderr, "kandor: include %q? [y/N] ", name)
 		yes := sc.Scan() && isYes(sc.Text())
 		if yes {
 			included = append(included, name)

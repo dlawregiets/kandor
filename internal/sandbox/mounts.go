@@ -387,7 +387,7 @@ func deviceAccessible(st *syscall.Stat_t, uid, gid uint32, writable bool) bool {
 // own paths, so the links resolve inside the sandbox.  Targets that are broad
 // host paths or parents of the project are skipped with a warning.
 func roSymlinkTargets(p *Plan, in Input, dir string) {
-	filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.Type()&fs.ModeSymlink == 0 {
 			return nil
 		}

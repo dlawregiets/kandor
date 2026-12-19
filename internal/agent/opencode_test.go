@@ -120,10 +120,10 @@ func newFixture(t *testing.T, isolated bool) *fixture {
 		Isolated: isolated, Seed: true,
 	}
 	hostOC := filepath.Join(l.HostConfig, "opencode")
-	os.MkdirAll(filepath.Join(hostOC, "plugins"), 0o755)
-	os.WriteFile(filepath.Join(hostOC, "opencode.json"), []byte(`{"v":1}`), 0o644)
-	os.WriteFile(filepath.Join(hostOC, "service.json"), []byte(`{"password":"host"}`), 0o600)
-	os.WriteFile(filepath.Join(hostOC, "plugins", "p.js"), []byte("x"), 0o755)
+	_ = os.MkdirAll(filepath.Join(hostOC, "plugins"), 0o755)
+	_ = os.WriteFile(filepath.Join(hostOC, "opencode.json"), []byte(`{"v":1}`), 0o644)
+	_ = os.WriteFile(filepath.Join(hostOC, "service.json"), []byte(`{"password":"host"}`), 0o600)
+	_ = os.WriteFile(filepath.Join(hostOC, "plugins", "p.js"), []byte("x"), 0o755)
 	return &fixture{layout: l}
 }
 
@@ -134,6 +134,24 @@ func (f *fixture) prepare(t *testing.T) State {
 		t.Fatalf("Prepare error: %v", err)
 	}
 	return st
+}
+
+type failSeedMarkerEffects struct{ effects.Effects }
+
+func (f failSeedMarkerEffects) WriteFile(path string, data []byte, perm os.FileMode) error {
+	if filepath.Base(path) == ".kandor-seeded" {
+		return os.ErrPermission
+	}
+	return f.Effects.WriteFile(path, data, perm)
+}
+
+func TestPrepareWarnsWhenSeedMarkerFails(t *testing.T) {
+	f := newFixture(t, true)
+	f.layout.Effects = failSeedMarkerEffects{effects.Real{}}
+	f.prepare(t)
+	if !slices.ContainsFunc(f.warns, func(w string) bool { return strings.Contains(w, "seed marker") }) {
+		t.Errorf("warnings = %q, want a seed marker warning", f.warns)
+	}
 }
 
 func TestPrepareIsolatedSeedsOnce(t *testing.T) {
@@ -149,7 +167,7 @@ func TestPrepareIsolatedSeedsOnce(t *testing.T) {
 	if data, _ := os.ReadFile(filepath.Join(cfg, "service.json")); strings.Contains(string(data), "host") {
 		t.Error("host service.json was copied")
 	}
-	os.WriteFile(filepath.Join(f.layout.HostConfig, "opencode", "opencode.json"), []byte(`{"v":2}`), 0o644)
+	_ = os.WriteFile(filepath.Join(f.layout.HostConfig, "opencode", "opencode.json"), []byte(`{"v":2}`), 0o644)
 	f.prepare(t)
 	if data, _ := os.ReadFile(filepath.Join(cfg, "opencode.json")); string(data) != `{"v":1}` {
 		t.Error("isolated profile was seeded twice")
@@ -168,7 +186,7 @@ func TestPrepareNoSeed(t *testing.T) {
 func TestPrepareSharedCopiesEveryRun(t *testing.T) {
 	f := newFixture(t, false)
 	f.prepare(t)
-	os.WriteFile(filepath.Join(f.layout.HostConfig, "opencode", "opencode.json"), []byte(`{"v":2}`), 0o644)
+	_ = os.WriteFile(filepath.Join(f.layout.HostConfig, "opencode", "opencode.json"), []byte(`{"v":2}`), 0o644)
 	f.prepare(t)
 	if data, _ := os.ReadFile(filepath.Join(f.layout.Config, "opencode", "opencode.json")); string(data) != `{"v":2}` {
 		t.Errorf("shared mode did not copy the current host config: %q", data)
@@ -197,7 +215,7 @@ func TestPrepareWritesServiceJSON(t *testing.T) {
 
 func TestPrepareBinds(t *testing.T) {
 	f := newFixture(t, false)
-	os.MkdirAll(filepath.Join(f.layout.HostCache, "opencode", "bin"), 0o755)
+	_ = os.MkdirAll(filepath.Join(f.layout.HostCache, "opencode", "bin"), 0o755)
 	st := f.prepare(t)
 	for _, d := range []string{f.layout.Config, f.layout.Data, f.layout.State, f.layout.Cache} {
 		p := filepath.Join(d, "opencode")
@@ -214,7 +232,7 @@ func TestPrepareBinds(t *testing.T) {
 	}
 
 	iso := newFixture(t, true)
-	os.MkdirAll(filepath.Join(iso.layout.HostCache, "opencode", "bin"), 0o755)
+	_ = os.MkdirAll(filepath.Join(iso.layout.HostCache, "opencode", "bin"), 0o755)
 	if st := iso.prepare(t); len(st.Binds) != 4 {
 		t.Errorf("isolated binds = %+v, want only the four state directories", st.Binds)
 	}
@@ -303,7 +321,7 @@ func TestPrepareSharedSkipsNodeModules(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(hostOC, "node_modules", "pkg"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(hostOC, "node_modules", "pkg", "index.js"), []byte("big"), 0o644)
+	_ = os.WriteFile(filepath.Join(hostOC, "node_modules", "pkg", "index.js"), []byte("big"), 0o644)
 	st := f.prepare(t)
 	cfg := filepath.Join(f.layout.Config, "opencode")
 	if _, err := os.Stat(filepath.Join(cfg, "node_modules")); err == nil {

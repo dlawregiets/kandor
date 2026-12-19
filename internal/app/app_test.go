@@ -54,6 +54,16 @@ func requireBwrap(t *testing.T) {
 	}
 }
 
+func TestMarkInheritedFDsFailure(t *testing.T) {
+	old := markInheritedFDs
+	t.Cleanup(func() { markInheritedFDs = old })
+	markInheritedFDs = func() error { return errors.New("no proc") }
+	code, _, errs := call(t)
+	if code != 1 || !strings.Contains(errs, "cannot protect inherited file descriptors: no proc") {
+		t.Errorf("run = %d, stderr %q; want failure with descriptor error", code, errs)
+	}
+}
+
 func TestMainVersion(t *testing.T) {
 	code, out, _ := call(t, "--version")
 	if code != 0 || out != "kandor "+version+"\n" {
@@ -268,7 +278,7 @@ func TestMainDetachedRedirectedStdoutKeepsTerminalStdin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { master.Close(); slave.Close() })
+	t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })
 	var out, errs bytes.Buffer
 	code := run([]string{"-C", project, "--detach", "exec", "--", "/bin/sh", "-c",
 		"if [ -t 0 ]; then echo tty; else echo pipe; fi"}, slave, &out, &errs)
@@ -319,9 +329,9 @@ func TestMainDetachedNonTerminalStdinStillInteractive(t *testing.T) {
 func TestWritableMounts(t *testing.T) {
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
 	a, b, link := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "link")
-	os.Mkdir(a, 0o755)
-	os.Mkdir(b, 0o755)
-	os.Symlink(a, link)
+	_ = os.Mkdir(a, 0o755)
+	_ = os.Mkdir(b, 0o755)
+	_ = os.Symlink(a, link)
 	w := writableMounts([]config.MountSpec{{Path: link, Writable: true}, {Path: b, Writable: true}, {Path: b}})
 	if !w(a) || !w(link) {
 		t.Error("a read-write mount (given through a symlink) is not writable")
@@ -767,7 +777,7 @@ func TestStopAfterAttachFailure(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		line, err := bufio.NewReader(conn).ReadBytes('\n')
 		if err == nil {
 			var ctl instance.Control

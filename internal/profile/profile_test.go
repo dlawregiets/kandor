@@ -99,10 +99,10 @@ func deadPID(t *testing.T) int {
 
 func staleDir(_ *testing.T, tmp, name string, pid int, age time.Duration) string {
 	d := filepath.Join(tmp, name)
-	os.Mkdir(d, 0o700)
-	os.WriteFile(filepath.Join(d, "pid"), []byte(fmt.Sprintf("%d\n", pid)), 0o600)
+	_ = os.Mkdir(d, 0o700)
+	_ = os.WriteFile(filepath.Join(d, "pid"), []byte(fmt.Sprintf("%d\n", pid)), 0o600)
 	old := time.Now().Add(-age)
-	os.Chtimes(d, old, old)
+	_ = os.Chtimes(d, old, old)
 	return d
 }
 

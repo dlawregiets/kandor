@@ -43,7 +43,7 @@ func TestAttachDecodedDoublePrefixForwardsLiteral(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		br := bufio.NewReader(conn)
 		line, err := br.ReadBytes('\n')
 		if err != nil {

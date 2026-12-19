@@ -92,8 +92,8 @@ func TestTerminalSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer master.Close()
-	defer slave.Close()
+	defer func() { _ = master.Close() }()
+	defer func() { _ = slave.Close() }()
 	if err := pty.SetWinsize(slave.Fd(), 30, 100); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestAttachUsesRecordedDetachKey(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		br := bufio.NewReader(conn)
 		line, err := br.ReadBytes('\n')
 		if err != nil {
@@ -172,7 +172,7 @@ func TestAttachUsesRecordedDetachKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { master.Close(); slave.Close() })
+	t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })
 	go func() { _, _ = io.Copy(io.Discard, master) }()
 	code := make(chan int, 1)
 	go func() {

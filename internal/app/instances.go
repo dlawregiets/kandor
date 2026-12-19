@@ -91,13 +91,13 @@ func runCommand(pre cli.Request, stdin io.Reader, stdout, stderr io.Writer) int 
 			return o.fail(err)
 		}
 		if len(list) == 0 {
-			fmt.Fprintln(stdout, "no running instances")
+			_, _ = fmt.Fprintln(stdout, "no running instances")
 			return 0
 		}
 		tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(tw, "ID\tAGENT\tSTARTED\tPROJECT")
+		_, _ = fmt.Fprintln(tw, "ID\tAGENT\tSTARTED\tPROJECT")
 		for _, in := range list {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", in.ID, in.Agent, in.Started.Format("2006-01-02 15:04:05"), in.Project)
+			_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", in.ID, in.Agent, in.Started.Format("2006-01-02 15:04:05"), in.Project)
 		}
 		if err := tw.Flush(); err != nil {
 			return o.fail(err)

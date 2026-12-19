@@ -195,7 +195,9 @@ func (o opencode) Prepare(l Layout, warn func(string)) (State, error) {
 		marker := filepath.Join(configDir, ".kandor-seeded")
 		if _, err := os.Stat(marker); err != nil {
 			copyConfig(hostConfig, configDir, "sandbox profile", nil, warn, fx)
-			fx.WriteFile(marker, nil, 0o644)
+			if err := fx.WriteFile(marker, nil, 0o644); err != nil {
+				warn(fmt.Sprintf("could not write the OpenCode seed marker %s: %v; the profile may be seeded again next run", marker, err))
+			}
 		}
 	case !l.Isolated:
 		if !direct[0] {
@@ -265,7 +267,7 @@ func writeServiceFiles(configDir, stateDir string, warn func(string)) {
 		filepath.Join(configDir, "service.json"): content,
 		filepath.Join(stateDir, "service.json"):  "{}\n",
 	} {
-		os.Remove(path)
+		_ = os.Remove(path)
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 			warn("could not write " + path)
 		}
@@ -282,7 +284,7 @@ func freePort() (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	defer l.Close()
+	defer func() { _ = l.Close() }()
 	return l.Addr().(*net.TCPAddr).Port, nil
 }
 

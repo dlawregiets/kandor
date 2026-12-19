@@ -24,19 +24,19 @@ func Open() (master, slave *os.File, err error) {
 	if err := Control(m, func(fd uintptr) error {
 		return ioctl(fd, syscall.TIOCSPTLCK, unsafe.Pointer(&unlock))
 	}); err != nil {
-		m.Close()
+		_ = m.Close()
 		return nil, nil, err
 	}
 	var n uint32
 	if err := Control(m, func(fd uintptr) error {
 		return ioctl(fd, syscall.TIOCGPTN, unsafe.Pointer(&n))
 	}); err != nil {
-		m.Close()
+		_ = m.Close()
 		return nil, nil, err
 	}
 	s, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
 	if err != nil {
-		m.Close()
+		_ = m.Close()
 		return nil, nil, err
 	}
 	return m, s, nil

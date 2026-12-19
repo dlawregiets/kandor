@@ -86,8 +86,8 @@ func Start(req Request) (Response, error) {
 	}
 	respR, respW, err := os.Pipe()
 	if err != nil {
-		reqR.Close()
-		reqW.Close()
+		_ = reqR.Close()
+		_ = reqW.Close()
 		return Response{}, err
 	}
 	logf, err := openSupervisorLog(req.LogPath)
@@ -111,26 +111,26 @@ func Start(req Request) (Response, error) {
 	cmd.Env = withoutTitle(os.Environ())
 
 	err = cmd.Start()
-	reqR.Close()
-	respW.Close()
+	_ = reqR.Close()
+	_ = respW.Close()
 	if logf != nil {
-		logf.Close()
+		_ = logf.Close()
 	}
 	if err != nil {
-		reqW.Close()
-		respR.Close()
+		_ = reqW.Close()
+		_ = respR.Close()
 		return Response{}, err
 	}
 
 	writeErr := json.NewEncoder(reqW).Encode(req)
-	reqW.Close()
+	_ = reqW.Close()
 	if writeErr != nil {
-		respR.Close()
+		_ = respR.Close()
 		go func() { _ = cmd.Wait() }()
 		return Response{}, errors.New("cannot send the start request to the instance supervisor")
 	}
 	line, readErr := bufio.NewReader(respR).ReadBytes('\n')
-	respR.Close()
+	_ = respR.Close()
 	go func() { _ = cmd.Wait() }()
 	if readErr != nil {
 		return Response{}, errors.New("the instance supervisor failed to start")

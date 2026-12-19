@@ -94,7 +94,7 @@ func prune(dir string, keep time.Duration, fx effects.Effects) {
 		if !stale(filepath.Join(dir, e.Name()), cutoff) {
 			continue
 		}
-		fx.RemoveAll(filepath.Join(dir, e.Name()))
+		_ = fx.RemoveAll(filepath.Join(dir, e.Name()))
 	}
 }
 
@@ -103,7 +103,7 @@ func prune(dir string, keep time.Duration, fx effects.Effects) {
 // be deleted) through a link to a file elsewhere.
 func stale(path string, cutoff time.Time) bool {
 	stale := true
-	filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
+	_ = filepath.WalkDir(path, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil
 		}

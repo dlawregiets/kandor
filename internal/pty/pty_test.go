@@ -12,8 +12,8 @@ func TestOpenAndWinsize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer master.Close()
-	defer slave.Close()
+	defer func() { _ = master.Close() }()
+	defer func() { _ = slave.Close() }()
 	if err := SetWinsize(master.Fd(), 33, 120); err != nil {
 		t.Fatal(err)
 	}
@@ -38,8 +38,8 @@ func TestRawRestores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer master.Close()
-	defer slave.Close()
+	defer func() { _ = master.Close() }()
+	defer func() { _ = slave.Close() }()
 	old, err := Raw(slave.Fd())
 	if err != nil {
 		t.Fatal(err)
@@ -70,8 +70,8 @@ func TestMasterStaysNonBlocking(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer m.Close()
-	defer s.Close()
+	defer func() { _ = m.Close() }()
+	defer func() { _ = s.Close() }()
 	flags := func() uintptr {
 		t.Helper()
 		rc, err := m.SyscallConn()

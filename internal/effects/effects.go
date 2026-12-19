@@ -45,7 +45,7 @@ func (Real) CreateExclusive(path string, data []byte, perm os.FileMode) error {
 		return err
 	}
 	if _, err := f.Write(data); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	return f.Close()
@@ -100,22 +100,22 @@ func copyTreeSkip(src, dst string, skip map[string]bool) error {
 				firstErr = err
 			}
 		}
-		os.Chmod(dst, st.Mode().Perm())
-		os.Chtimes(dst, st.ModTime(), st.ModTime())
+		_ = os.Chmod(dst, st.Mode().Perm())
+		_ = os.Chtimes(dst, st.ModTime(), st.ModTime())
 		return firstErr
 	case st.Mode().IsRegular():
 		in, err := os.Open(src)
 		if err != nil {
 			return err
 		}
-		defer in.Close()
-		os.Remove(dst)
+		defer func() { _ = in.Close() }()
+		_ = os.Remove(dst)
 		out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, st.Mode().Perm())
 		if err != nil {
 			return err
 		}
 		if _, err := io.Copy(out, in); err != nil {
-			out.Close()
+			_ = out.Close()
 			return err
 		}
 		if err := out.Close(); err != nil {
