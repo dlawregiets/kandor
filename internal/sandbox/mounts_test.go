@@ -10,6 +10,7 @@ import (
 
 	"github.com/dlawregiets/kandor/internal/agent"
 	"github.com/dlawregiets/kandor/internal/config"
+	"github.com/dlawregiets/kandor/internal/effects"
 	"github.com/dlawregiets/kandor/internal/paths"
 )
 
@@ -275,6 +276,145 @@ func TestMountsRefusesBroad(t *testing.T) {
 	e.in.Settings.Mounts = []config.MountSpec{{Path: "/usr"}}
 	if err := e.buildErr(t); !strings.Contains(err.Error(), "refusing to mount top-level directory '/usr'") {
 		t.Errorf("err = %q", err)
+	}
+}
+
+func TestMountsWorktreeBase(t *testing.T) {
+	e := newEnv(t)
+	_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)
+	base := filepath.Join(e.home, "worktrees")
+	dir := filepath.Join(base, "proj")
+	e.in.Settings.WorktreeBase = base
+	args, _ := e.build(t)
+	if !dirExists(dir) {
+		t.Errorf("worktree directory %s was not created", dir)
+	}
+	if !hasSeq(args, "--bind", dir, dir) {
+		t.Errorf("args missing worktree bind: %q", args)
+	}
+	if hasSeq(args, "--bind", base, base) {
+		t.Errorf("worktree base itself was mounted: %q", args)
+	}
+}
+
+func TestMountsWorktreeSkipped(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, project string)
+	}{
+		{"no repository", func(*testing.T, string) {}},
+		{"git file", func(t *testing.T, project string) {
+			if err := os.WriteFile(filepath.Join(project, ".git"), []byte("gitdir: /elsewhere\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			c.setup(t, e.project)
+			base := filepath.Join(e.home, "worktrees")
+			e.in.Settings.WorktreeBase = base
+			args, _ := e.build(t)
+			if exists(filepath.Join(base, "proj")) {
+				t.Error("worktree directory created")
+			}
+			if hasSeq(args, "--bind", filepath.Join(base, "proj"), filepath.Join(base, "proj")) {
+				t.Errorf("worktree bind planned: %q", args)
+			}
+		})
+	}
+}
+
+func TestMountsWorktreeDryRun(t *testing.T) {
+	e := newEnv(t)
+	_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)
+	base := filepath.Join(e.home, "worktrees")
+	dir := filepath.Join(base, "proj")
+	e.in.Settings.WorktreeBase = base
+	e.in.Effects = effects.Plan{}
+	args, _ := e.build(t)
+	if exists(dir) {
+		t.Error("dry run created the worktree directory")
+	}
+	if !hasSeq(args, "--bind", dir, dir) {
+		t.Errorf("dry run did not plan the worktree bind: %q", args)
+	}
+	if !slices.ContainsFunc(e.warns, func(w string) bool { return strings.Contains(w, "does not exist yet") }) {
+		t.Errorf("warnings = %q", e.warns)
+	}
+}
+
+func TestMountsWorktreeRefusesBroadBase(t *testing.T) {
+	e := newEnv(t)
+	_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)
+	e.in.Settings.WorktreeBase = e.home
+	if err := e.buildErr(t); !strings.Contains(err.Error(), "refusing worktree base") {
+		t.Errorf("err = %q", err)
+	}
+}
+
+func TestMountsWorktreeExistingPathRefused(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+		want  string
+	}{
+		{"symlink to directory", func(t *testing.T, dir string) {
+			if err := os.Symlink(t.TempDir(), dir); err != nil {
+				t.Fatal(err)
+			}
+		}, "is a symlink"},
+		{"dangling symlink", func(t *testing.T, dir string) {
+			if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), dir); err != nil {
+				t.Fatal(err)
+			}
+		}, "is a symlink"},
+		{"regular file", func(t *testing.T, dir string) {
+			if err := os.WriteFile(dir, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "exists but is not a directory"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t)
+			_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)
+			base := filepath.Join(e.home, "worktrees")
+			_ = os.MkdirAll(base, 0o755)
+			c.setup(t, filepath.Join(base, "proj"))
+			e.in.Settings.WorktreeBase = base
+			if err := e.buildErr(t); !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %q, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestMountsWorktreeBaseNotADirectory(t *testing.T) {
+	e := newEnv(t)
+	_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)
+	base := filepath.Join(e.home, "notes.txt")
+	if err := os.WriteFile(base, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.in.Settings.WorktreeBase = base
+	if err := e.buildErr(t); !strings.Contains(err.Error(), "cannot inspect worktree directory") {
+		t.Errorf("err = %q", err)
+	}
+}
+
+func TestMountsWorktreeBeforeExtraMounts(t *testing.T) {
+	e := newEnv(t)
+	_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)
+	base := filepath.Join(e.home, "worktrees")
+	dir := filepath.Join(base, "proj")
+	e.in.Settings.WorktreeBase = base
+	e.in.Settings.Mounts = []config.MountSpec{{Path: dir}}
+	args, _ := e.build(t)
+	rw, ro := indexSeq(args, "--bind", dir, dir), indexSeq(args, "--ro-bind", dir, dir)
+	if rw < 0 || ro < 0 || rw > ro {
+		t.Errorf("want worktree bind before the explicit read-only mount: %q", args)
 	}
 }
 

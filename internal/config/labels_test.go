@@ -39,6 +39,7 @@ func TestKeysCoverSchema(t *testing.T) {
 		"agents.*.binary", "agents.*.env.set", "include", "sections.*.mounts.read_write",
 		"sections.*.agents.*.binary", "default_agent", "agents.*.paths.share",
 		"sections.*.paths.share", "agents.*.env.exclude", "agents.*.paths.cache",
+		"worktree.base",
 	} {
 		if !slices.Contains(keys, want) {
 			t.Errorf("Keys() is missing %q; got %v", want, keys)
@@ -87,6 +88,8 @@ func TestClassifyValues(t *testing.T) {
 		{"sections.*.mounts.read_write", []string{"x"}, Widens},
 		{"sections.*.sandbox.network", false, Narrows},
 		{"sections.*.agents.*.binary", "/x", Widens},
+		{"worktree.base", "~/wt", Widens},
+		{"sections.*.worktree.base", "~/wt", Widens},
 	}
 	for _, c := range cases {
 		got, err := Classify(c.key, c.value)

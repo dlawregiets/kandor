@@ -82,6 +82,12 @@ before running them on the host.
   common runtime/scratch directories are hidden, but readable host files in
   places such as `/opt`, `/etc` and `/var/lib` are still visible. Do not keep
   secrets in world-readable system locations.
+- **The worktree directory.** When the user configuration sets
+  `[worktree] base`, kandor creates `<base>/<project>` on the host and mounts
+  it read-write, so the sandbox can write there; only that project's
+  directory is mounted read-write, not the rest of the base. Two projects
+  with the same directory name share one worktree directory. A project
+  `.kandor.toml` cannot set the base.
 - **Data you expose.** The project directory is read-write. Common user tool
   directories (`~/.local/bin`, `~/bin`, `~/go/bin`, `~/.cargo/bin`,
   `~/.bun`) are mounted read-only so tools work; anything stored there is

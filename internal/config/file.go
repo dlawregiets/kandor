@@ -13,6 +13,7 @@ type File struct {
 	Instances   InstancesSection        `toml:"instances,omitempty"`
 	Credentials CredentialsSection      `toml:"credentials,omitempty"`
 	Git         GitSection              `toml:"git,omitempty"`
+	Worktree    WorktreeSection         `toml:"worktree,omitempty"`
 	Profile     ProfileSection          `toml:"profile,omitempty"`
 	Agents      map[string]AgentSection `toml:"agents,omitempty"`
 	// DefaultAgent selects the agent to run: --agent and KANDOR_AGENT win
@@ -45,6 +46,7 @@ type Section struct {
 	Instances   InstancesSection        `toml:"instances,omitempty"`
 	Credentials CredentialsSection      `toml:"credentials,omitempty"`
 	Git         GitSection              `toml:"git,omitempty"`
+	Worktree    WorktreeSection         `toml:"worktree,omitempty"`
 	Profile     ProfileSection          `toml:"profile,omitempty"`
 	Agents      map[string]AgentSection `toml:"agents,omitempty"`
 	// Paths applies to whichever agent is running when the section is
@@ -61,6 +63,7 @@ func (s *Section) layer() *File {
 		Instances:   s.Instances,
 		Credentials: s.Credentials,
 		Git:         s.Git,
+		Worktree:    s.Worktree,
 		Profile:     s.Profile,
 		Agents:      s.Agents,
 	}
@@ -98,6 +101,13 @@ type CredentialsSection struct {
 type GitSection struct {
 	MountConfig *bool `toml:"mount_config,omitempty"`
 	Protect     *bool `toml:"protect,omitempty"`
+}
+
+// WorktreeSection configures the host directory where kandor creates and
+// mounts a per-project directory for git worktrees.  Only the user
+// configuration file may set it.
+type WorktreeSection struct {
+	Base string `toml:"base,omitempty"`
 }
 
 type ProfileSection struct {

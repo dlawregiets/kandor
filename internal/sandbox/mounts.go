@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -121,6 +122,9 @@ func BuildMounts(p *Plan, in Input) (Result, error) {
 		if _, err := os.Lstat(filepath.Join(project, ".git")); err != nil {
 			r.Git.AuditNewRepo = true
 		}
+	}
+	if err := mountWorktree(p, in); err != nil {
+		return Result{}, err
 	}
 
 	// A child bind must land inside an earlier parent bind, whatever
@@ -264,6 +268,43 @@ func BuildMounts(p *Plan, in Input) (Result, error) {
 		}
 	}
 	return r, nil
+}
+
+// mountWorktree creates the project's directory under the configured
+// worktree base and mounts it read-write at the same path.  It does nothing
+// unless the base is set and the project itself has a .git directory: a
+// worktree or submodule has a .git file, and a subdirectory of a repository
+// has none.
+func mountWorktree(p *Plan, in Input) error {
+	base, project := in.Settings.WorktreeBase, in.Settings.ProjectDir
+	if base == "" {
+		return nil
+	}
+	if st, err := os.Stat(filepath.Join(project, ".git")); err != nil || !st.IsDir() {
+		return nil
+	}
+	if in.Host.IsBroad(base) {
+		return fmt.Errorf("refusing worktree base '%s'; choose a subdirectory instead", base)
+	}
+	dir := filepath.Join(base, filepath.Base(project))
+	if st, err := os.Lstat(dir); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("worktree directory %s is a symlink; use a real directory", dir)
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("worktree directory %s exists but is not a directory", dir)
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("cannot inspect worktree directory %s: %v", dir, err)
+	}
+	if in.fx().Planning() && !isDir(dir) {
+		in.Warn(fmt.Sprintf("dry run: %s does not exist yet; a real run creates it", dir))
+	}
+	if err := in.fx().MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("cannot create worktree directory %s: %v", dir, err)
+	}
+	p.RW(dir, dir)
+	return nil
 }
 
 // mask covers m.Dest with m.Src wherever the planned mounts make it visible:

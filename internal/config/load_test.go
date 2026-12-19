@@ -63,6 +63,9 @@ npmrc           = true
 mount_config = false
 protect      = false
 
+[worktree]
+base = "~/worktrees"
+
 [profile]
 isolated = true
 name     = "work"
@@ -101,6 +104,9 @@ func TestLoadFullSchema(t *testing.T) {
 	}
 	if f.Profile.Name == nil || *f.Profile.Name != "work" || f.Profile.Seed == nil || *f.Profile.Seed {
 		t.Error("profile not decoded")
+	}
+	if f.Worktree.Base != "~/worktrees" {
+		t.Errorf("worktree.base = %q", f.Worktree.Base)
 	}
 	oc, ok := f.Agents["opencode"]
 	if !ok || oc.Binary == nil || *oc.Binary != "/opt/opencode" || oc.Mounts.ReadWrite[0] != "~/b" || oc.Env.Set["AGENT_SET"] != "1" {
