@@ -245,6 +245,16 @@ func TestMergeWorktreeBase(t *testing.T) {
 	}
 }
 
+func TestMergeWorktreeBaseUnexpanded(t *testing.T) {
+	for _, base := range []string{"~/wt/$MISSING", "$MISSING", "~other/wt"} {
+		user := &File{Worktree: WorktreeSection{Base: base}}
+		_, err := Merge(user, &File{}, Overrides{}, "opencode", "/h", "/cwd", env(nil))
+		if err == nil || !strings.Contains(err.Error(), "worktree.base: cannot expand") {
+			t.Errorf("base %q: err = %v", base, err)
+		}
+	}
+}
+
 func TestMergeProjectWorktreeRejected(t *testing.T) {
 	proj := &File{Worktree: WorktreeSection{Base: "~/wt"}}
 	_, err := Merge(&File{}, proj, Overrides{}, "opencode", "/h", "/cwd", env(nil))

@@ -292,6 +292,9 @@ func mountWorktree(p *Plan, in Input) error {
 	if err := in.fx().MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("cannot create worktree directory %s: %v", dir, err)
 	}
+	if st, err := os.Lstat(dir); err == nil && !st.IsDir() {
+		return fmt.Errorf("worktree directory %s exists but is not a directory", dir)
+	}
 	p.RW(dir, dir)
 	return nil
 }

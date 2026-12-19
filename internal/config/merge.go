@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/dlawregiets/kandor/internal/paths"
 )
@@ -87,7 +88,11 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 		set(&s.Isolated, l.Profile.Isolated)
 
 		if l.Worktree.Base != "" {
-			s.WorktreeBase = paths.ResolveMaybe(paths.ExpandEnv(l.Worktree.Base, home, getenv), cwd)
+			base := paths.ExpandEnv(l.Worktree.Base, home, getenv)
+			if strings.Contains(base, "$") || strings.HasPrefix(base, "~") {
+				return Settings{}, fmt.Errorf("worktree.base: cannot expand %q", l.Worktree.Base)
+			}
+			s.WorktreeBase = paths.ResolveMaybe(base, cwd)
 		}
 		mounts, err := expandLayer(lists(l.Mounts), home, getenv)
 		if err != nil {

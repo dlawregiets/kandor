@@ -354,6 +354,21 @@ func TestMountsWorktreeRefusesBroadBase(t *testing.T) {
 	}
 }
 
+func TestMountsWorktreeSymlinkRefused(t *testing.T) {
+	e := newEnv(t)
+	_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)
+	base := filepath.Join(e.home, "worktrees")
+	_ = os.MkdirAll(base, 0o755)
+	dir := filepath.Join(base, "proj")
+	if err := os.Symlink(t.TempDir(), dir); err != nil {
+		t.Fatal(err)
+	}
+	e.in.Settings.WorktreeBase = base
+	if err := e.buildErr(t); !strings.Contains(err.Error(), "exists but is not a directory") {
+		t.Errorf("err = %q", err)
+	}
+}
+
 func TestMountsWorktreeBeforeExtraMounts(t *testing.T) {
 	e := newEnv(t)
 	_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)
