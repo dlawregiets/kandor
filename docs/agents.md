@@ -125,8 +125,8 @@ set     = { AIDER_NO_AUTO_COMMITS = "1" }
 exclude = ["AIDER_"]                 # never forwarded
 ```
 
-Path rules are enforced like mounts: absolute or `~` paths only, no broad
-host paths, and one path in two modes of the same layer is an error. `share`
+Path rules are enforced like mounts: absolute paths after `~` and
+environment-variable expansion, no broad host paths, and one path in two modes of the same layer is an error. `share`
 warns on every run. A project file may set `default_agent` and define its own
 `[agents.<name>]` sections to try a harness in one repository; those settings
 apply only there and agent keys still print the widening warning.

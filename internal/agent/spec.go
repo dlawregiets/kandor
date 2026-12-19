@@ -179,7 +179,7 @@ func materialize(spec Spec, storeRoot, cacheRoot string, host paths.Host, fx eff
 		}
 		exp := filepath.Clean(paths.ExpandEnv(raw, home, os.Getenv))
 		if !filepath.IsAbs(exp) {
-			warn(fmt.Sprintf("agent path %s must be absolute or start with ~ or an environment variable, skipping", raw))
+			warn(fmt.Sprintf("agent path %s is not absolute after expansion (a variable may be unset), skipping", raw))
 			return "", false
 		}
 		if host.IsBroad(exp) {

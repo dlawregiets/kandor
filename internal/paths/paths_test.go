@@ -6,25 +6,6 @@ import (
 	"testing"
 )
 
-func TestExpand(t *testing.T) {
-	home := "/home/u"
-	cases := map[string]string{
-		"~":        "/home/u",
-		"~/x":      "/home/u/x",
-		"$HOME":    "/home/u",
-		"$HOME/x":  "/home/u/x",
-		"~user/x":  "~user/x",
-		"/a/~":     "/a/~",
-		"x/$HOME":  "x/$HOME",
-		"/abs/dir": "/abs/dir",
-	}
-	for in, want := range cases {
-		if got := Expand(in, home); got != want {
-			t.Errorf("Expand(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 func TestExpandEnv(t *testing.T) {
 	home := "/home/u"
 	getenv := func(name string) string {
@@ -36,6 +17,7 @@ func TestExpandEnv(t *testing.T) {
 		"~/x/$FOO":        "/home/u/x//opt/foo",
 		"${FOO}/x":        "/opt/foo/x",
 		"/a/$FOO/b":       "/a//opt/foo/b",
+		"$HOME":           "/home/u",
 		"$HOME/x":         "/home/u/x",
 		"/a/$MISSING/x":   "/a/$MISSING/x",
 		"/a/${MISSING}/x": "/a/${MISSING}/x",

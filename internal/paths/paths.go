@@ -8,20 +8,6 @@ import (
 	"strings"
 )
 
-// Expand replaces a leading "~" or "$HOME" with home.  Nothing else is
-// expanded: "~user" and variables other than $HOME are left alone.
-func Expand(p, home string) string {
-	switch {
-	case p == "~" || p == "$HOME":
-		return home
-	case strings.HasPrefix(p, "~/"):
-		return home + p[1:]
-	case strings.HasPrefix(p, "$HOME/"):
-		return home + p[len("$HOME"):]
-	}
-	return p
-}
-
 // ExpandEnv expands a leading "~" and environment variables ("$NAME" and
 // "${NAME}") in p.  home replaces ~ and $HOME; getenv supplies the other
 // variables.  Unset or empty variables stay in place so the path is reported
