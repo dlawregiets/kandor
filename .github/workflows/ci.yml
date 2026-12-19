@@ -43,6 +43,12 @@ jobs:
       - name: Check module files
         run: go mod tidy -diff
 
+      - name: Lint
+        if: github.event_name == 'pull_request'
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+
       - name: Set up bubblewrap
         id: capabilities
         run: |
