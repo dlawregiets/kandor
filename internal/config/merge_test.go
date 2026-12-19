@@ -90,6 +90,25 @@ func TestMergeMountOrder(t *testing.T) {
 	}
 }
 
+func TestMergeMountEnvExpansion(t *testing.T) {
+	f := &File{Mounts: MountLists{
+		ReadOnly:  []string{"$CACHE/x", "${TOOLS}/y", "~/z"},
+		ReadWrite: []string{"~/data/$NAME"},
+	}}
+	s := merge(t, f, Overrides{}, map[string]string{
+		"CACHE": "/var/cache", "TOOLS": "/opt/tools", "NAME": "project",
+	})
+	want := []MountSpec{
+		{Path: "/var/cache/x"},
+		{Path: "/opt/tools/y"},
+		{Path: "/h/z"},
+		{Path: "/h/data/project", Writable: true},
+	}
+	if !reflect.DeepEqual(s.Mounts, want) {
+		t.Errorf("Mounts = %+v, want %+v", s.Mounts, want)
+	}
+}
+
 func TestMergeMountExplicit(t *testing.T) {
 	user := &File{
 		Mounts:   MountLists{ReadOnly: []string{"/p"}},
@@ -304,6 +323,17 @@ func TestMergeDoesNotMutateSection(t *testing.T) {
 	}
 	if got := user.Sections["go"].Agents["opencode"].Paths.Share; len(got) != 0 {
 		t.Errorf("Merge mutated the section's agent paths: %v", got)
+	}
+}
+
+func TestMergeAgentPathEnvConflict(t *testing.T) {
+	user := &File{Agents: map[string]AgentSection{"pi": {Paths: AgentPaths{
+		Share: []string{"$BASE/x"},
+		RO:    []string{"${BASE}/x"},
+	}}}}
+	_, err := Merge(user, nil, Overrides{}, "pi", "/h", "/cwd", env(map[string]string{"BASE": "/opt/base"}))
+	if err == nil || !strings.Contains(err.Error(), `agents.pi: "/opt/base/x" is listed in both share and ro`) {
+		t.Errorf("err = %v", err)
 	}
 }
 

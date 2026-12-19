@@ -44,7 +44,7 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 	if err != nil {
 		return Settings{}, err
 	}
-	if err := checkAgentPaths(layers, home); err != nil {
+	if err := checkAgentPaths(layers, home, getenv); err != nil {
 		return Settings{}, err
 	}
 
@@ -83,7 +83,7 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 		}
 		set(&s.Isolated, l.Profile.Isolated)
 
-		mounts, err := expandLayer(lists(l.Mounts), home)
+		mounts, err := expandLayer(lists(l.Mounts), home, getenv)
 		if err != nil {
 			return Settings{}, err
 		}
@@ -94,7 +94,7 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 
 	for i, l := range layers {
 		a := l.Agents[agent]
-		mounts, err := expandLayer(lists(a.Mounts), home)
+		mounts, err := expandLayer(lists(a.Mounts), home, getenv)
 		if err != nil {
 			return Settings{}, err
 		}
@@ -137,7 +137,7 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 		return Settings{}, fmt.Errorf("invalid profile name '%s' (use letters, digits, '.', '_' and '-')", s.Profile)
 	}
 
-	cliMounts, err := expandLayer(o.Mounts, home)
+	cliMounts, err := expandLayer(o.Mounts, home, getenv)
 	if err != nil {
 		return Settings{}, err
 	}
@@ -250,11 +250,11 @@ func markExplicit(mounts []MountSpec, explicit bool) {
 
 // expandLayer expands paths and rejects a path that one layer asks for both
 // read-only and read-write.
-func expandLayer(layer []MountSpec, home string) ([]MountSpec, error) {
+func expandLayer(layer []MountSpec, home string, getenv func(string) string) ([]MountSpec, error) {
 	seen := map[string]bool{}
 	out := make([]MountSpec, 0, len(layer))
 	for _, m := range layer {
-		m.Path = paths.Expand(m.Path, home)
+		m.Path = paths.ExpandEnv(m.Path, home, getenv)
 		if w, ok := seen[m.Path]; ok && w != m.Writable {
 			return nil, fmt.Errorf("mounts: %q is listed as both read_only and read_write", m.Path)
 		}
@@ -282,7 +282,7 @@ func envSpecs(pass []string, set map[string]string) []EnvSpec {
 
 // checkAgentPaths rejects empty paths and paths listed under two state modes
 // of the same agent, after home expansion.
-func checkAgentPaths(layers []*File, home string) error {
+func checkAgentPaths(layers []*File, home string, getenv func(string) string) error {
 	for _, l := range layers {
 		names := make([]string, 0, len(l.Agents))
 		for name := range l.Agents {
@@ -304,7 +304,7 @@ func checkAgentPaths(layers []*File, home string) error {
 					if raw == "" {
 						return fmt.Errorf("agents.%s: empty path in %s", name, m.mode)
 					}
-					exp := paths.Expand(raw, home)
+					exp := paths.ExpandEnv(raw, home, getenv)
 					if prev, ok := seen[exp]; ok {
 						return fmt.Errorf("agents.%s: %q is listed in both %s and %s", name, exp, prev, m.mode)
 					}

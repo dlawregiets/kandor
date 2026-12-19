@@ -8,18 +8,72 @@ import (
 	"strings"
 )
 
-// Expand replaces a leading "~" or "$HOME" with home.  Nothing else is
-// expanded: "~user" and variables other than $HOME are left alone.
-func Expand(p, home string) string {
-	switch {
-	case p == "~" || p == "$HOME":
-		return home
-	case strings.HasPrefix(p, "~/"):
-		return home + p[1:]
-	case strings.HasPrefix(p, "$HOME/"):
-		return home + p[len("$HOME"):]
+// ExpandEnv expands a leading "~" and environment variables ("$NAME" and
+// "${NAME}") in p.  home replaces ~ and $HOME; getenv supplies the other
+// variables.  Unset or empty variables stay in place so the path is reported
+// as written rather than silently mounting somewhere else.
+func ExpandEnv(p, home string, getenv func(string) string) string {
+	tilde := p == "~" || strings.HasPrefix(p, "~/")
+	var b strings.Builder
+	for i := 0; i < len(p); {
+		if p[i] != '$' {
+			b.WriteByte(p[i])
+			i++
+			continue
+		}
+		start := i
+		i++
+		var name string
+		if i < len(p) && p[i] == '{' {
+			if n := strings.IndexByte(p[i+1:], '}'); n >= 0 {
+				name = p[i+1 : i+1+n]
+				i += n + 2
+			}
+		} else {
+			for i < len(p) && envNameByte(p[i], i == start+1) {
+				i++
+			}
+			name = p[start+1 : i]
+		}
+		if !validEnvName(name) {
+			b.WriteByte('$')
+			i = start + 1
+			continue
+		}
+		val := ""
+		switch {
+		case name == "HOME":
+			val = home
+		case getenv != nil:
+			val = getenv(name)
+		}
+		if val == "" {
+			b.WriteString(p[start:i])
+		} else {
+			b.WriteString(val)
+		}
 	}
-	return p
+	out := b.String()
+	if tilde {
+		return home + out[1:]
+	}
+	return out
+}
+
+func envNameByte(c byte, first bool) bool {
+	return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || !first && c >= '0' && c <= '9'
+}
+
+func validEnvName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		if !envNameByte(name[i], i == 0) {
+			return false
+		}
+	}
+	return true
 }
 
 // Resolve returns the absolute path of p with every symlink resolved.  The
