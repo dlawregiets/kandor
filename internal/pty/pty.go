@@ -86,16 +86,31 @@ func SetWinsize(fd uintptr, rows, cols uint16) error {
 	return ioctl(fd, syscall.TIOCSWINSZ, unsafe.Pointer(&ws))
 }
 
-// SignalForeground sends sig to the terminal's foreground process group.
-func SignalForeground(fd uintptr, sig syscall.Signal) error {
+// ForegroundPgrp returns the terminal's foreground process group.
+func ForegroundPgrp(fd uintptr) (int, error) {
 	var pgrp int32
 	if err := ioctl(fd, syscall.TIOCGPGRP, unsafe.Pointer(&pgrp)); err != nil {
-		return err
+		return 0, err
 	}
 	if pgrp <= 0 {
-		return fmt.Errorf("terminal has no foreground process group")
+		return 0, fmt.Errorf("terminal has no foreground process group")
 	}
-	return syscall.Kill(-int(pgrp), sig)
+	return int(pgrp), nil
+}
+
+// SetForegroundPgrp makes pgrp the terminal's foreground process group.
+func SetForegroundPgrp(fd uintptr, pgrp int) error {
+	p := int32(pgrp)
+	return ioctl(fd, syscall.TIOCSPGRP, unsafe.Pointer(&p))
+}
+
+// SignalForeground sends sig to the terminal's foreground process group.
+func SignalForeground(fd uintptr, sig syscall.Signal) error {
+	pgrp, err := ForegroundPgrp(fd)
+	if err != nil {
+		return err
+	}
+	return syscall.Kill(-pgrp, sig)
 }
 
 // GetTermios reads the terminal modes of fd.

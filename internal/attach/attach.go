@@ -25,6 +25,11 @@ import (
 // DefaultPrefix is Ctrl-b, the default tmux-style detach prefix.
 const DefaultPrefix byte = 0x02
 
+// ForegroundEnv marks an attach client that kandor brain started. The client
+// takes the terminal foreground so tmux names the pane after the attached
+// project instead of the brain.
+const ForegroundEnv = "KANDOR_ATTACH_FOREGROUND"
+
 // ParsePrefix parses a detach prefix: "ctrl-a".."ctrl-z" (or "C-a".."C-z"),
 // or "none" to disable the detach key. Empty means the default (Ctrl-b).
 func ParsePrefix(s string) (byte, error) {
@@ -133,6 +138,14 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		}
 	}
 	if interactive {
+		if os.Getenv(ForegroundEnv) != "" {
+			// Take the foreground only after dialing and the handshake, so a
+			// slow or failed attach never leaves the terminal in the wrong
+			// process group. The deferred restore runs before the parent gives
+			// the foreground back to itself.
+			restorePgrp := takeForeground(inFd)
+			defer restorePgrp()
+		}
 		var err error
 		old, err = pty.Raw(inFd)
 		if err != nil {
@@ -432,6 +445,40 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 			}
 			return ex.Code, nil
 		}
+	}
+}
+
+// takeForeground makes this process group the terminal's foreground group
+// when it is not already, so tmux names the pane after the attach client
+// rather than its parent, and returns a function that restores the old group.
+// It is best-effort: losing the name is not worth failing the attach.
+func takeForeground(fd uintptr) func() {
+	noop := func() {}
+	cur, err := pty.ForegroundPgrp(fd)
+	if err != nil {
+		return noop
+	}
+	mine := syscall.Getpgrp()
+	if cur == mine {
+		return noop
+	}
+	signal.Ignore(syscall.SIGTTOU)
+	err = pty.SetForegroundPgrp(fd, mine)
+	signal.Reset(syscall.SIGTTOU)
+	if err != nil {
+		return noop
+	}
+	return func() {
+		now, err := pty.ForegroundPgrp(fd)
+		if err != nil || now != mine {
+			return
+		}
+		// Do not point the terminal at a dead group, for example when the
+		// brain was killed while the client was attached.
+		if err := syscall.Kill(-cur, 0); err != nil && !errors.Is(err, syscall.EPERM) {
+			return
+		}
+		_ = pty.SetForegroundPgrp(fd, cur)
 	}
 }
 
