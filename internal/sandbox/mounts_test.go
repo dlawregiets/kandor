@@ -354,13 +354,27 @@ func TestMountsWorktreeRefusesBroadBase(t *testing.T) {
 	}
 }
 
-func TestMountsWorktreeSymlinkRefused(t *testing.T) {
+func TestMountsWorktreeExistingPathRefused(t *testing.T) {
 	cases := []struct {
-		name   string
-		target string
+		name  string
+		setup func(t *testing.T, dir string)
+		want  string
 	}{
-		{"symlink to directory", t.TempDir()},
-		{"dangling symlink", filepath.Join(t.TempDir(), "missing")},
+		{"symlink to directory", func(t *testing.T, dir string) {
+			if err := os.Symlink(t.TempDir(), dir); err != nil {
+				t.Fatal(err)
+			}
+		}, "is a symlink"},
+		{"dangling symlink", func(t *testing.T, dir string) {
+			if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), dir); err != nil {
+				t.Fatal(err)
+			}
+		}, "is a symlink"},
+		{"regular file", func(t *testing.T, dir string) {
+			if err := os.WriteFile(dir, nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "exists but is not a directory"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -368,13 +382,10 @@ func TestMountsWorktreeSymlinkRefused(t *testing.T) {
 			_ = os.MkdirAll(filepath.Join(e.project, ".git"), 0o755)
 			base := filepath.Join(e.home, "worktrees")
 			_ = os.MkdirAll(base, 0o755)
-			dir := filepath.Join(base, "proj")
-			if err := os.Symlink(c.target, dir); err != nil {
-				t.Fatal(err)
-			}
+			c.setup(t, filepath.Join(base, "proj"))
 			e.in.Settings.WorktreeBase = base
-			if err := e.buildErr(t); !strings.Contains(err.Error(), "is a symlink") {
-				t.Errorf("err = %q", err)
+			if err := e.buildErr(t); !strings.Contains(err.Error(), c.want) {
+				t.Errorf("err = %q, want %q", err, c.want)
 			}
 		})
 	}
