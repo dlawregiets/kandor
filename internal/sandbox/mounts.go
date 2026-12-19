@@ -122,6 +122,9 @@ func BuildMounts(p *Plan, in Input) (Result, error) {
 			r.Git.AuditNewRepo = true
 		}
 	}
+	if err := mountWorktree(p, in); err != nil {
+		return Result{}, err
+	}
 
 	// A child bind must land inside an earlier parent bind, whatever
 	// produced them (Prepare and materialisation each sort their own lists, but
@@ -264,6 +267,33 @@ func BuildMounts(p *Plan, in Input) (Result, error) {
 		}
 	}
 	return r, nil
+}
+
+// mountWorktree creates the project's directory under the configured
+// worktree base and mounts it read-write at the same path.  It does nothing
+// unless the base is set and the project itself has a .git directory: a
+// worktree or submodule has a .git file, and a subdirectory of a repository
+// has none.
+func mountWorktree(p *Plan, in Input) error {
+	base, project := in.Settings.WorktreeBase, in.Settings.ProjectDir
+	if base == "" {
+		return nil
+	}
+	if st, err := os.Stat(filepath.Join(project, ".git")); err != nil || !st.IsDir() {
+		return nil
+	}
+	if in.Host.IsBroad(base) {
+		return fmt.Errorf("refusing worktree base '%s'; choose a subdirectory instead", base)
+	}
+	dir := filepath.Join(base, filepath.Base(project))
+	if in.fx().Planning() && !isDir(dir) {
+		in.Warn(fmt.Sprintf("dry run: %s does not exist yet; a real run creates it", dir))
+	}
+	if err := in.fx().MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("cannot create worktree directory %s: %v", dir, err)
+	}
+	p.RW(dir, dir)
+	return nil
 }
 
 // mask covers m.Dest with m.Src wherever the planned mounts make it visible:

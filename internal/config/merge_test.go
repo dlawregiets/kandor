@@ -228,6 +228,31 @@ func TestMergeUnknownSection(t *testing.T) {
 	}
 }
 
+func TestMergeWorktreeBase(t *testing.T) {
+	if s := merge(t, &File{}, Overrides{}, nil); s.WorktreeBase != "" {
+		t.Errorf("default WorktreeBase = %q, want empty", s.WorktreeBase)
+	}
+	s := merge(t, &File{Worktree: WorktreeSection{Base: "~/wt"}}, Overrides{}, nil)
+	if s.WorktreeBase != "/h/wt" {
+		t.Errorf("WorktreeBase = %q, want /h/wt", s.WorktreeBase)
+	}
+	user := &File{
+		Worktree: WorktreeSection{Base: "~/top"},
+		Sections: map[string]Section{"default": {Worktree: WorktreeSection{Base: "~/from-section"}}},
+	}
+	if s := merge(t, user, Overrides{}, nil); s.WorktreeBase != "/h/from-section" {
+		t.Errorf("section did not override top level: %q", s.WorktreeBase)
+	}
+}
+
+func TestMergeProjectWorktreeRejected(t *testing.T) {
+	proj := &File{Worktree: WorktreeSection{Base: "~/wt"}}
+	_, err := Merge(&File{}, proj, Overrides{}, "opencode", "/h", "/cwd", env(nil))
+	if err == nil || !strings.Contains(err.Error(), "worktree.base may only be set in the user configuration file") {
+		t.Errorf("err = %v", err)
+	}
+}
+
 func TestMergeProjectSectionsRejected(t *testing.T) {
 	proj := &File{Sections: map[string]Section{"go": {}}}
 	_, err := Merge(&File{}, proj, Overrides{}, "opencode", "/h", "/cwd", env(nil))

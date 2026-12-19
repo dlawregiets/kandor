@@ -117,6 +117,9 @@ npmrc           = false
 mount_config = true              # your ~/.gitconfig
 protect      = true              # read-only hooks and .git/config
 
+[worktree]
+base = "~/worktrees"              # per-project worktree directory parent
+
 [profile]
 isolated = false
 name     = "default"             # setting it implies isolated = true
@@ -133,6 +136,22 @@ Mount paths and agent state paths expand a leading `~` and environment
 variables (`$NAME` and `${NAME}`). An unset or empty variable stays in
 place as written. Unknown sections, keys and agent names, and values of the
 wrong type, are errors, so a typo cannot silently change the sandbox.
+
+### Worktree base directory
+
+When `worktree.base` is set in the user configuration, a sandboxed run from a
+project whose directory itself contains a `.git` directory creates
+`<base>/<project>` on the host (where `<project>` is the project directory's
+name) and mounts it read-write at the same path. The agent can then create
+git worktrees in `<base>/<project>/<feature>`, and they persist on the host.
+Other project directories under the base stay hidden. A `.git` file (a
+worktree or submodule), a subdirectory of a repository, and a non-repository
+get nothing created.
+
+The base must not be `$HOME`, an ancestor of home, or a top-level directory
+such as `/tmp`. Only the user configuration file may set `worktree.base`; a
+project `.kandor.toml` that sets it is an error. `--dry-run` prints the
+planned bind and creates nothing, and unsandboxed runs do nothing.
 
 ### Per-project configuration
 

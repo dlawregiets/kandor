@@ -52,6 +52,10 @@ type Settings struct {
 	MountGitConfig bool
 	ProtectGit     bool
 
+	// WorktreeBase is the absolute host directory under which the project's
+	// worktree directory is created and mounted read-write; "" disables it.
+	WorktreeBase string
+
 	Isolated bool
 	Profile  string
 	Seed     bool

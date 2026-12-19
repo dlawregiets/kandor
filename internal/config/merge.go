@@ -37,6 +37,9 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 	if len(project.Sections) > 0 {
 		return Settings{}, fmt.Errorf("sections must be defined in the user configuration file, not the project one")
 	}
+	if project.Worktree.Base != "" {
+		return Settings{}, fmt.Errorf("worktree.base may only be set in the user configuration file, not the project one")
+	}
 	if user.Unsandboxed != nil {
 		return Settings{}, errors.New("unsandboxed may only be set in a project .kandor.toml")
 	}
@@ -83,6 +86,9 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 		}
 		set(&s.Isolated, l.Profile.Isolated)
 
+		if l.Worktree.Base != "" {
+			s.WorktreeBase = paths.ResolveMaybe(paths.ExpandEnv(l.Worktree.Base, home, getenv), cwd)
+		}
 		mounts, err := expandLayer(lists(l.Mounts), home, getenv)
 		if err != nil {
 			return Settings{}, err

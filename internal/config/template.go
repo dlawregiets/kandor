@@ -50,6 +50,9 @@ const template = `# kandor configuration file
 # mount_config = true  # mount ~/.gitconfig and ~/.config/git read-only
 # protect      = true  # keep .git/hooks and .git/config read-only
 
+# [worktree]
+# base = ""  # host directory where <base>/<project> is created and mounted read-write, e.g. "~/worktrees"
+
 # [profile]
 # isolated = false      # true: a sandbox-only profile instead of shared host state
 # name     = "default"  # isolated profile name; setting it implies isolated = true
@@ -109,6 +112,9 @@ const template = `# kandor configuration file
 # [sections.example.git]
 # mount_config = true
 # protect      = true
+
+# [sections.example.worktree]
+# base = ""
 
 # [sections.example.profile]
 # isolated = false

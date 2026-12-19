@@ -104,6 +104,7 @@ var labels = map[string]classifier{
 	"credentials.npmrc":           boolean(Widens, Narrows),
 	"git.mount_config":            boolean(Widens, Narrows),
 	"git.protect":                 boolean(Narrows, Widens),
+	"worktree.base":               text(Widens),
 	"profile.isolated":            boolean(Narrows, Widens),
 	"profile.name":                text(Narrows),
 	"profile.seed":                boolean(Neutral, Neutral),
