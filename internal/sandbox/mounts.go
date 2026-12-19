@@ -286,14 +286,19 @@ func mountWorktree(p *Plan, in Input) error {
 		return fmt.Errorf("refusing worktree base '%s'; choose a subdirectory instead", base)
 	}
 	dir := filepath.Join(base, filepath.Base(project))
+	if st, err := os.Lstat(dir); err == nil {
+		if st.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("worktree directory %s is a symlink; use a real directory", dir)
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("worktree directory %s exists but is not a directory", dir)
+		}
+	}
 	if in.fx().Planning() && !isDir(dir) {
 		in.Warn(fmt.Sprintf("dry run: %s does not exist yet; a real run creates it", dir))
 	}
 	if err := in.fx().MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("cannot create worktree directory %s: %v", dir, err)
-	}
-	if st, err := os.Lstat(dir); err == nil && !st.IsDir() {
-		return fmt.Errorf("worktree directory %s exists but is not a directory", dir)
 	}
 	p.RW(dir, dir)
 	return nil
