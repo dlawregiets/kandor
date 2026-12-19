@@ -136,6 +136,24 @@ func (f *fixture) prepare(t *testing.T) State {
 	return st
 }
 
+type failSeedMarkerEffects struct{ effects.Effects }
+
+func (f failSeedMarkerEffects) WriteFile(path string, data []byte, perm os.FileMode) error {
+	if filepath.Base(path) == ".kandor-seeded" {
+		return os.ErrPermission
+	}
+	return f.Effects.WriteFile(path, data, perm)
+}
+
+func TestPrepareWarnsWhenSeedMarkerFails(t *testing.T) {
+	f := newFixture(t, true)
+	f.layout.Effects = failSeedMarkerEffects{effects.Real{}}
+	f.prepare(t)
+	if !slices.ContainsFunc(f.warns, func(w string) bool { return strings.Contains(w, "seed marker") }) {
+		t.Errorf("warnings = %q, want a seed marker warning", f.warns)
+	}
+}
+
 func TestPrepareIsolatedSeedsOnce(t *testing.T) {
 	f := newFixture(t, true)
 	f.prepare(t)

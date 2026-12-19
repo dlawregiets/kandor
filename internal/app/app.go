@@ -55,6 +55,8 @@ func setProcessTitle() {
 
 type output struct{ stdout, stderr io.Writer }
 
+var markInheritedFDs = runner.MarkInheritedFDsCloseOnExec
+
 func (o output) log(msg string)  { _, _ = fmt.Fprintf(o.stderr, "kandor: %s\n", msg) }
 func (o output) warn(msg string) { _, _ = fmt.Fprintf(o.stderr, "kandor: warning: %s\n", msg) }
 func (o output) fail(err error) int {
@@ -64,7 +66,6 @@ func (o output) fail(err error) int {
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o := output{stdout, stderr}
-	_ = runner.MarkInheritedFDsCloseOnExec()
 
 	// Provisional parse to find --agent, --help and --version; the agent
 	// itself is resolved from the configuration right after.
@@ -79,6 +80,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if pre.Version {
 		_, _ = fmt.Fprintf(stdout, "kandor %s\n", version)
 		return 0
+	}
+	if err := markInheritedFDs(); err != nil {
+		return o.fail(fmt.Errorf("cannot protect inherited file descriptors: %w", err))
 	}
 	if pre.Command != "" {
 		return runCommand(pre, stdin, stdout, stderr)

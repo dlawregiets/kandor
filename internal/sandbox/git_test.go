@@ -19,6 +19,13 @@ func requireGit(t *testing.T) {
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 }
 
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func git(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
@@ -48,7 +55,7 @@ func TestGitPlainRepoProtected(t *testing.T) {
 	e := newEnv(t)
 	git(t, e.project, "init", "-q")
 	dotgit := filepath.Join(e.project, ".git")
-	_ = os.RemoveAll(filepath.Join(dotgit, "hooks"))
+	must(t, os.RemoveAll(filepath.Join(dotgit, "hooks")))
 	args, g := e.discover(t, true)
 	if !g.Trusted || g.Common != dotgit || g.Dir != dotgit {
 		t.Fatalf("GitState = %+v", g)
@@ -86,7 +93,7 @@ func TestGitDotfilesRepoRefused(t *testing.T) {
 	requireGit(t)
 	e := newEnv(t)
 	git(t, e.home, "init", "-q")
-	_ = os.WriteFile(filepath.Join(e.project, ".git"), []byte("gitdir: "+e.home+"/.git\n"), 0o644)
+	must(t, os.WriteFile(filepath.Join(e.project, ".git"), []byte("gitdir: "+e.home+"/.git\n"), 0o644))
 	args, g := e.discover(t, true)
 	if g.Trusted || slices.Contains(args, e.home+"/.git") {
 		t.Errorf("dotfiles repository exposed: %+v %q", g, args)
@@ -120,8 +127,8 @@ func TestGitSubdirOfProjectRepoAccepted(t *testing.T) {
 func submodule(t *testing.T, e *env) (super, sub, modDir string) {
 	super = filepath.Join(e.home, "code", "super")
 	src := filepath.Join(e.home, "src")
-	_ = os.MkdirAll(super, 0o755)
-	_ = os.MkdirAll(src, 0o755)
+	must(t, os.MkdirAll(super, 0o755))
+	must(t, os.MkdirAll(src, 0o755))
 	git(t, src, "init", "-q")
 	git(t, src, "commit", "-q", "--allow-empty", "-m", "init")
 	git(t, super, "init", "-q")
@@ -159,7 +166,7 @@ func TestGitWorktreeAccepted(t *testing.T) {
 	requireGit(t)
 	e := newEnv(t)
 	main := filepath.Join(e.home, "main")
-	_ = os.MkdirAll(main, 0o755)
+	must(t, os.MkdirAll(main, 0o755))
 	git(t, main, "init", "-q")
 	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
 	wt := filepath.Join(e.home, "code", "wt")
@@ -190,7 +197,7 @@ func TestGitWorktreeRelativeBackRef(t *testing.T) {
 	requireGit(t)
 	e := newEnv(t)
 	main := filepath.Join(e.home, "main")
-	_ = os.MkdirAll(main, 0o755)
+	must(t, os.MkdirAll(main, 0o755))
 	git(t, main, "init", "-q")
 	git(t, main, "commit", "-q", "--allow-empty", "-m", "init")
 	wt := filepath.Join(e.home, "code", "wt")
@@ -198,7 +205,7 @@ func TestGitWorktreeRelativeBackRef(t *testing.T) {
 	// The back-reference is relative to the per-worktree directory
 	// (main/.git/worktrees/wt), not to the project.
 	perWT := main + "/.git/worktrees/wt"
-	_ = os.WriteFile(filepath.Join(perWT, "gitdir"), []byte("../../../../code/wt/.git\n"), 0o644)
+	must(t, os.WriteFile(filepath.Join(perWT, "gitdir"), []byte("../../../../code/wt/.git\n"), 0o644))
 	e.project, e.in.Settings.ProjectDir = wt, wt
 	_, g := e.discover(t, true)
 	if !g.Trusted {
@@ -210,13 +217,13 @@ func TestGitForgedWorktreeRefused(t *testing.T) {
 	requireGit(t)
 	e := newEnv(t)
 	other := filepath.Join(e.home, "other")
-	_ = os.MkdirAll(other, 0o755)
+	must(t, os.MkdirAll(other, 0o755))
 	git(t, other, "init", "-q")
-	_ = os.MkdirAll(filepath.Join(other, ".git", "worktrees", "x"), 0o755)
-	_ = os.WriteFile(filepath.Join(e.project, ".git"), []byte("gitdir: "+other+"/.git/worktrees/x\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(other, ".git", "worktrees", "x", "commondir"), []byte("../..\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(other, ".git", "worktrees", "x", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644)
-	_ = os.WriteFile(filepath.Join(other, ".git", "worktrees", "x", "gitdir"), []byte("/somewhere/else/.git\n"), 0o644)
+	must(t, os.MkdirAll(filepath.Join(other, ".git", "worktrees", "x"), 0o755))
+	must(t, os.WriteFile(filepath.Join(e.project, ".git"), []byte("gitdir: "+other+"/.git/worktrees/x\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(other, ".git", "worktrees", "x", "commondir"), []byte("../..\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(other, ".git", "worktrees", "x", "HEAD"), []byte("ref: refs/heads/main\n"), 0o644))
+	must(t, os.WriteFile(filepath.Join(other, ".git", "worktrees", "x", "gitdir"), []byte("/somewhere/else/.git\n"), 0o644))
 	args, g := e.discover(t, true)
 	if g.Trusted || slices.Contains(args, other+"/.git") {
 		t.Errorf("forged worktree accepted: %+v %q", g, args)
@@ -253,7 +260,7 @@ func TestAuditQuarantinesCommondir(t *testing.T) {
 	e := newEnv(t)
 	git(t, e.project, "init", "-q")
 	_, g := e.discover(t, true)
-	_ = os.WriteFile(g.AuditCommondir, []byte("../evil\n"), 0o644)
+	must(t, os.WriteFile(g.AuditCommondir, []byte("../evil\n"), 0o644))
 	Audit(g, e.project, e.in.Warn)
 	if exists(g.AuditCommondir) {
 		t.Error("commondir not moved aside")
@@ -270,7 +277,7 @@ func TestAuditNewRepoWarns(t *testing.T) {
 	if len(e.warns) != 0 {
 		t.Errorf("warned without a new repository: %q", e.warns)
 	}
-	_ = os.Mkdir(filepath.Join(e.project, ".git"), 0o755)
+	must(t, os.Mkdir(filepath.Join(e.project, ".git"), 0o755))
 	Audit(GitState{AuditNewRepo: true}, e.project, e.in.Warn)
 	if !e.warned("the sandbox created a git repository") {
 		t.Errorf("warnings = %q", e.warns)

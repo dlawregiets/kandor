@@ -28,6 +28,9 @@ Sections that `make changelog` added come from commit subjects.
 
 - Name the terminal pane after the project when `kandor brain` attaches to an
   instance, instead of the directory the brain was started in
+- Fail fast when inherited file descriptors cannot be protected or configuration
+  directory permissions cannot be set, and warn when the OpenCode seed marker
+  cannot be written
 - Write `instances.log` for unsandboxed instances too, and keep starting
   instances when the log directory cannot be written
 - Keep attached clients, concurrent instance starts and key input after the

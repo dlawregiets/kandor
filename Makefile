@@ -12,7 +12,7 @@ VERSION ?= $(shell v=$$(git describe --tags --always --dirty 2>/dev/null) || v=$
 LDFLAGS ?=
 LDFLAGS += -X github.com/dlawregiets/kandor/internal/app.version=$(VERSION)
 
-.PHONY: all help build install uninstall test check changelog release
+.PHONY: all help build install uninstall lint test check changelog release
 
 all: help
 
@@ -24,8 +24,9 @@ help:
 	  '  build      Build bin/$(PROG)' \
 	  '  install    Build and install $(PROG) to $(BINDIR)' \
 	  '  uninstall  Remove $(PROG) from $(BINDIR)' \
+	  '  lint       Run golangci-lint' \
 	  '  test       Run go vet and the Go tests' \
-	  '  check      Run build, test, the static check and the smoke tests' \
+	  '  check      Run build, lint, test, the static check and the smoke tests' \
 	  '  changelog  Add CHANGELOG.md sections for tags that have none' \
 	  '  release    Create the next release commit on main (DRY_RUN=1 prints only)' \
 	  '  help       Show this message' \
@@ -47,11 +48,14 @@ install: build
 uninstall:
 	rm -f "$(DESTDIR)$(BINDIR)/$(PROG)"
 
+lint:
+	golangci-lint run ./...
+
 test:
 	go vet ./...
 	go test -race -shuffle=on -count=1 ./...
 
-check: build test
+check: build lint test
 	@file bin/$(PROG) | grep -q 'statically linked' || \
 	  { echo 'bin/$(PROG) is not statically linked' >&2; exit 1; }
 	./tests/smoke.sh

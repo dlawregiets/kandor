@@ -2,8 +2,8 @@
 
 ## Tests
 
-`make test` runs `go vet` and the Go tests. `make check` also builds a static
-binary and runs the smoke tests:
+`make test` runs `go vet` and the Go tests. `make check` also runs
+golangci-lint, builds a static binary and runs the smoke tests:
 
 ```sh
 make test
@@ -23,7 +23,8 @@ real `opencode` binary.
 ## Continuous integration and releases
 
 `.github/workflows/ci.yml` runs on every push and pull request. It checks
-formatting, runs `go vet` and the Go tests with the race detector, and builds
+formatting, runs golangci-lint, runs `go vet` and the Go tests with the race
+detector, and builds
 static `linux/amd64` and `linux/arm64` binaries as artifacts. Feature and fix
 branches can therefore be tested before they merge into `develop`, and release
 or hotfix branches before they merge into `main`. The smoke tests are not run

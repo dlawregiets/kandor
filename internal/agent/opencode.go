@@ -195,7 +195,9 @@ func (o opencode) Prepare(l Layout, warn func(string)) (State, error) {
 		marker := filepath.Join(configDir, ".kandor-seeded")
 		if _, err := os.Stat(marker); err != nil {
 			copyConfig(hostConfig, configDir, "sandbox profile", nil, warn, fx)
-			_ = fx.WriteFile(marker, nil, 0o644)
+			if err := fx.WriteFile(marker, nil, 0o644); err != nil {
+				warn(fmt.Sprintf("could not write the OpenCode seed marker %s: %v; the profile may be seeded again next run", marker, err))
+			}
 		}
 	case !l.Isolated:
 		if !direct[0] {

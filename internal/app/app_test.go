@@ -54,6 +54,16 @@ func requireBwrap(t *testing.T) {
 	}
 }
 
+func TestMarkInheritedFDsFailure(t *testing.T) {
+	old := markInheritedFDs
+	t.Cleanup(func() { markInheritedFDs = old })
+	markInheritedFDs = func() error { return errors.New("no proc") }
+	code, _, errs := call(t)
+	if code != 1 || !strings.Contains(errs, "cannot protect inherited file descriptors: no proc") {
+		t.Errorf("run = %d, stderr %q; want failure with descriptor error", code, errs)
+	}
+}
+
 func TestMainVersion(t *testing.T) {
 	code, out, _ := call(t, "--version")
 	if code != 0 || out != "kandor "+version+"\n" {
