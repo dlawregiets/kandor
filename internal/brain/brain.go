@@ -9,7 +9,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
+	"path/filepath"
 	"strings"
+	"syscall"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -90,10 +93,13 @@ func newSystem(instDir, detachKey string) system {
 			// Its stderr is collected, so the TUI can show the warnings and
 			// errors the child printed before the terminal came back.
 			var noise bytes.Buffer
-			cmd := exec.Command(exe, "attach", id)
+			project := ""
+			if in, err := instance.Load(instDir, id); err == nil {
+				project = in.Project
+			}
+			cmd := attachCommand(exe, id, project)
 			cmd.Stderr = &noise
-			cmd.Env = append(os.Environ(), "KANDOR_NO_SUSPEND=1")
-			return tea.ExecProcess(cmd, func(err error) tea.Msg {
+			return tea.Exec(&foregroundCmd{cmd: cmd}, func(err error) tea.Msg {
 				return attachResult(id, noise.String(), err)
 			})
 		},
@@ -113,6 +119,66 @@ func newSystem(instDir, detachKey string) system {
 			return err == nil
 		},
 	}
+}
+
+// attachCommand builds the attach client for the brain.  It runs in its own
+// process group so tmux names the pane after the attached project instead of
+// the brain, and attach takes the terminal foreground itself.
+func attachCommand(exe, id, project string) *exec.Cmd {
+	cmd := exec.Command(exe, "attach", id)
+	title := "kandor"
+	if project != "" {
+		title += ":" + filepath.Base(project)
+	}
+	cmd.Args[0] = title
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = append(os.Environ(), "KANDOR_NO_SUSPEND=1", "KANDOR_TITLE_SET=1", attach.ForegroundEnv+"=1")
+	return cmd
+}
+
+// foregroundCmd runs the attach client and gives the terminal foreground back
+// to the brain when the client exits, before bubbletea restores its terminal.
+// This also covers a client killed without running its own cleanup.
+type foregroundCmd struct {
+	cmd   *exec.Cmd
+	stdin io.Reader
+}
+
+func (c *foregroundCmd) SetStdin(r io.Reader) {
+	if c.cmd.Stdin == nil {
+		c.cmd.Stdin = r
+	}
+	c.stdin = r
+}
+
+func (c *foregroundCmd) SetStdout(w io.Writer) {
+	if c.cmd.Stdout == nil {
+		c.cmd.Stdout = w
+	}
+}
+
+func (c *foregroundCmd) SetStderr(w io.Writer) {
+	if c.cmd.Stderr == nil {
+		c.cmd.Stderr = w
+	}
+}
+
+func (c *foregroundCmd) Run() error {
+	err := c.cmd.Run()
+	if f, ok := c.stdin.(*os.File); ok && pty.IsTerminal(f.Fd()) {
+		restoreForeground(f.Fd())
+	}
+	return err
+}
+
+func restoreForeground(fd uintptr) {
+	mine := syscall.Getpgrp()
+	cur, err := pty.ForegroundPgrp(fd)
+	if err != nil || cur == mine {
+		return
+	}
+	signal.Ignore(syscall.SIGTTOU)
+	_ = pty.SetForegroundPgrp(fd, mine)
 }
 
 // attachResult turns the attach child's exit status and stderr into the

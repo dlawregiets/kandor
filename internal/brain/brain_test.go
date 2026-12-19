@@ -6,9 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/dlawregiets/kandor/internal/attach"
 	"github.com/dlawregiets/kandor/internal/instance"
 )
 
@@ -170,6 +172,24 @@ func TestPickerClearsStaleReadFailure(t *testing.T) {
 	m, _ = run(t, m, "left") // to the parent directory
 	if m.failure != "" || strings.Contains(view(m), "cannot read") {
 		t.Errorf("stale failure after a readable directory: %q", m.failure)
+	}
+}
+
+func TestAttachCommandNamesProjectAndUsesOwnGroup(t *testing.T) {
+	cmd := attachCommand("kandor", "abc123", "/home/me/myapp")
+	if len(cmd.Args) != 3 || cmd.Args[0] != "kandor:myapp" || cmd.Args[1] != "attach" || cmd.Args[2] != "abc123" {
+		t.Errorf("args = %v", cmd.Args)
+	}
+	if cmd.SysProcAttr == nil || !cmd.SysProcAttr.Setpgid {
+		t.Error("the attach client did not get its own process group")
+	}
+	for _, want := range []string{"KANDOR_NO_SUSPEND=1", "KANDOR_TITLE_SET=1", attach.ForegroundEnv + "=1"} {
+		if !slices.Contains(cmd.Env, want) {
+			t.Errorf("env %v missing %s", cmd.Env, want)
+		}
+	}
+	if got := attachCommand("kandor", "abc123", "").Args[0]; got != "kandor" {
+		t.Errorf("empty project title = %q, want kandor", got)
 	}
 }
 

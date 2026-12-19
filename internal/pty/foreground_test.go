@@ -16,6 +16,15 @@ func TestHelperWinchChild(t *testing.T) {
 	if os.Getenv("KANDOR_PTY_HELPER") == "" {
 		return
 	}
+	pgrp, err := ForegroundPgrp(0)
+	if err != nil || pgrp != syscall.Getpgrp() {
+		fmt.Fprintf(os.Stderr, "ForegroundPgrp(0) = %d, %v; want %d\n", pgrp, err, syscall.Getpgrp())
+		os.Exit(1)
+	}
+	if err := SetForegroundPgrp(0, pgrp); err != nil {
+		fmt.Fprintf(os.Stderr, "SetForegroundPgrp: %v\n", err)
+		os.Exit(1)
+	}
 	winch := make(chan os.Signal, 1)
 	signal.Notify(winch, syscall.SIGWINCH)
 	fmt.Println("ready")

@@ -26,6 +26,8 @@ Sections that `make changelog` added come from commit subjects.
 
 ### Fixed
 
+- Name the terminal pane after the project when `kandor brain` attaches to an
+  instance, instead of the directory the brain was started in
 - Write `instances.log` for unsandboxed instances too, and keep starting
   instances when the log directory cannot be written
 - Keep attached clients, concurrent instance starts and key input after the
