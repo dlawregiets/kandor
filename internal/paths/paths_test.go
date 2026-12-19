@@ -25,6 +25,31 @@ func TestExpand(t *testing.T) {
 	}
 }
 
+func TestExpandEnv(t *testing.T) {
+	home := "/home/u"
+	getenv := func(name string) string {
+		return map[string]string{"FOO": "/opt/foo", "EMPTY": ""}[name]
+	}
+	cases := map[string]string{
+		"~/x":             "/home/u/x",
+		"~":               "/home/u",
+		"~/x/$FOO":        "/home/u/x//opt/foo",
+		"${FOO}/x":        "/opt/foo/x",
+		"/a/$FOO/b":       "/a//opt/foo/b",
+		"$HOME/x":         "/home/u/x",
+		"/a/$MISSING/x":   "/a/$MISSING/x",
+		"/a/${MISSING}/x": "/a/${MISSING}/x",
+		"/a/$EMPTY/x":     "/a/$EMPTY/x",
+		"~user/x":         "~user/x",
+		"/a/~":            "/a/~",
+	}
+	for in, want := range cases {
+		if got := ExpandEnv(in, home, getenv); got != want {
+			t.Errorf("ExpandEnv(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestResolveFollowsSymlinks(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "target")

@@ -90,6 +90,25 @@ func TestMergeMountOrder(t *testing.T) {
 	}
 }
 
+func TestMergeMountEnvExpansion(t *testing.T) {
+	f := &File{Mounts: MountLists{
+		ReadOnly:  []string{"$CACHE/x", "${TOOLS}/y", "~/z"},
+		ReadWrite: []string{"~/data/$NAME"},
+	}}
+	s := merge(t, f, Overrides{}, map[string]string{
+		"CACHE": "/var/cache", "TOOLS": "/opt/tools", "NAME": "project",
+	})
+	want := []MountSpec{
+		{Path: "/var/cache/x"},
+		{Path: "/opt/tools/y"},
+		{Path: "/h/z"},
+		{Path: "/h/data/project", Writable: true},
+	}
+	if !reflect.DeepEqual(s.Mounts, want) {
+		t.Errorf("Mounts = %+v, want %+v", s.Mounts, want)
+	}
+}
+
 func TestMergeMountExplicit(t *testing.T) {
 	user := &File{
 		Mounts:   MountLists{ReadOnly: []string{"/p"}},
