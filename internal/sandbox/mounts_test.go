@@ -44,7 +44,7 @@ func newEnv(t *testing.T) *env {
 	}
 	e.project = filepath.Join(e.home, "code", "proj")
 	for _, d := range []string{e.project, e.runtime, filepath.Join(root, "bin")} {
-		os.MkdirAll(d, 0o755)
+		_ = os.MkdirAll(d, 0o755)
 	}
 	e.in = Input{
 		Settings: config.Settings{ProjectDir: e.project, Network: true, ProtectGit: false, MountGitConfig: true},
@@ -142,8 +142,8 @@ func dirExists(p string) bool { st, err := os.Stat(p); return err == nil && st.I
 func TestMountsAgentBinds(t *testing.T) {
 	e := newEnv(t)
 	rw, ro := filepath.Join(e.home, "state"), filepath.Join(e.home, "bin-cache")
-	os.MkdirAll(rw, 0o755)
-	os.MkdirAll(ro, 0o755)
+	_ = os.MkdirAll(rw, 0o755)
+	_ = os.MkdirAll(ro, 0o755)
 	e.in.AgentBinds = []agent.Bind{{Src: rw, Dest: rw, Writable: true}, {Src: ro, Dest: "/dest", FollowSymlinks: true}}
 	args, _ := e.build(t)
 	if !hasSeq(args, "--bind", rw, rw) || !hasSeq(args, "--ro-bind", ro, "/dest") {
@@ -171,7 +171,7 @@ func TestMountsAgentBindsParentBeforeChild(t *testing.T) {
 func TestMountsSettingsOrder(t *testing.T) {
 	e := newEnv(t)
 	x := filepath.Join(e.home, "go")
-	os.MkdirAll(x, 0o755)
+	_ = os.MkdirAll(x, 0o755)
 	e.in.Settings.Mounts = []config.MountSpec{{Path: x}, {Path: x, Writable: true}}
 	args, _ := e.build(t)
 	ro, rw := indexSeq(args, "--ro-bind", x, x), indexSeq(args, "--bind", x, x)
@@ -281,12 +281,12 @@ func TestMountsRefusesBroad(t *testing.T) {
 func TestMountsSymlinkToProjectParentSkipped(t *testing.T) {
 	e := newEnv(t)
 	bin := filepath.Join(e.home, ".local", "bin")
-	os.MkdirAll(bin, 0o755)
-	os.Symlink(filepath.Join(e.home, "code"), filepath.Join(bin, "code"))
+	_ = os.MkdirAll(bin, 0o755)
+	_ = os.Symlink(filepath.Join(e.home, "code"), filepath.Join(bin, "code"))
 	tool := filepath.Join(e.home, "tools", "t")
-	os.MkdirAll(filepath.Dir(tool), 0o755)
-	os.WriteFile(tool, nil, 0o755)
-	os.Symlink(tool, filepath.Join(bin, "t"))
+	_ = os.MkdirAll(filepath.Dir(tool), 0o755)
+	_ = os.WriteFile(tool, nil, 0o755)
+	_ = os.Symlink(tool, filepath.Join(bin, "t"))
 	args, _ := e.build(t)
 	if hasSeq(args, "--ro-bind", filepath.Join(e.home, "code"), filepath.Join(e.home, "code")) {
 		t.Error("symlink target containing the project was mounted")
@@ -344,8 +344,8 @@ func TestMountsEmptyPath(t *testing.T) {
 func TestMountsCredentialsOptIn(t *testing.T) {
 	e := newEnv(t)
 	ssh := filepath.Join(e.home, ".ssh")
-	os.MkdirAll(ssh, 0o700)
-	os.WriteFile(filepath.Join(e.home, ".netrc"), nil, 0o600)
+	_ = os.MkdirAll(ssh, 0o700)
+	_ = os.WriteFile(filepath.Join(e.home, ".netrc"), nil, 0o600)
 	args, _ := e.build(t)
 	if hasSeq(args, "--ro-bind", ssh, ssh) || slices.Contains(args, filepath.Join(e.home, ".netrc")) {
 		t.Error("credentials mounted without opting in")
@@ -363,7 +363,7 @@ func TestMountsCredentialsOptIn(t *testing.T) {
 func TestMountsCredentialEnvFiles(t *testing.T) {
 	e := newEnv(t)
 	cert := filepath.Join(e.home, "ca.pem")
-	os.WriteFile(cert, nil, 0o644)
+	_ = os.WriteFile(cert, nil, 0o644)
 	e.vars["SSL_CERT_FILE"] = cert
 	e.vars["AWS_CONFIG_FILE"] = filepath.Join(e.home, "nope")
 	args, _ := e.build(t)
@@ -380,10 +380,10 @@ func TestMountsCredentialEnvFiles(t *testing.T) {
 func TestMountsGitConfig(t *testing.T) {
 	e := newEnv(t)
 	gitconfig := filepath.Join(e.home, ".gitconfig")
-	os.WriteFile(gitconfig, nil, 0o644)
+	_ = os.WriteFile(gitconfig, nil, 0o644)
 	xdgGit := filepath.Join(e.home, ".config", "git")
-	os.MkdirAll(xdgGit, 0o755)
-	os.WriteFile(filepath.Join(xdgGit, "config"), nil, 0o644)
+	_ = os.MkdirAll(xdgGit, 0o755)
+	_ = os.WriteFile(filepath.Join(xdgGit, "config"), nil, 0o644)
 	e.in.XDGConfig = filepath.Join(e.home, ".config")
 	args, r := e.build(t)
 	if !hasSeq(args, "--ro-bind", gitconfig, gitconfig) || !hasSeq(args, "--ro-bind", xdgGit, xdgGit) {
@@ -412,11 +412,11 @@ func TestMountsSSHAgent(t *testing.T) {
 func maskEnv(t *testing.T) (e *env, dir, secret, private string) {
 	e = newEnv(t)
 	dir = filepath.Join(e.home, ".config", "opencode")
-	os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o755)
 	secret = filepath.Join(dir, "service.json")
-	os.WriteFile(secret, []byte(`{"password":"host"}`), 0o600)
+	_ = os.WriteFile(secret, []byte(`{"password":"host"}`), 0o600)
 	private = filepath.Join(filepath.Dir(e.home), "private.json")
-	os.WriteFile(private, []byte("{}\n"), 0o600)
+	_ = os.WriteFile(private, []byte("{}\n"), 0o600)
 	e.in.AgentMasks = []agent.Mask{{Src: private, Dest: secret, Placeholder: "{}\n"}}
 	return e, dir, secret, private
 }
@@ -453,7 +453,7 @@ func TestMaskSkipsHiddenFile(t *testing.T) {
 // so a placeholder is created and masked; a read-only directory needs none.
 func TestMaskPlaceholder(t *testing.T) {
 	e, dir, secret, private := maskEnv(t)
-	os.Remove(secret)
+	_ = os.Remove(secret)
 	e.in.Settings.Mounts = []config.MountSpec{{Path: dir}}
 	if args, _ := e.build(t); slices.Contains(args, secret) || exists(secret) {
 		t.Errorf("read-only directory: placeholder or mask added: %q", args)
@@ -470,9 +470,9 @@ func TestMaskPlaceholder(t *testing.T) {
 func TestMaskResolvesSymlinks(t *testing.T) {
 	e, dir, _, private := maskEnv(t)
 	real := filepath.Join(e.home, "dotfiles", "opencode")
-	os.MkdirAll(filepath.Dir(real), 0o755)
-	os.Rename(dir, real)
-	os.Symlink(real, dir)
+	_ = os.MkdirAll(filepath.Dir(real), 0o755)
+	_ = os.Rename(dir, real)
+	_ = os.Symlink(real, dir)
 	e.in.Settings.Mounts = []config.MountSpec{{Path: dir}}
 	if args, _ := e.build(t); !hasSeq(args, "--bind", private, filepath.Join(real, "service.json")) {
 		t.Errorf("mask missing at the resolved path: %q", args)

@@ -55,16 +55,16 @@ func setProcessTitle() {
 
 type output struct{ stdout, stderr io.Writer }
 
-func (o output) log(msg string)  { fmt.Fprintf(o.stderr, "kandor: %s\n", msg) }
-func (o output) warn(msg string) { fmt.Fprintf(o.stderr, "kandor: warning: %s\n", msg) }
+func (o output) log(msg string)  { _, _ = fmt.Fprintf(o.stderr, "kandor: %s\n", msg) }
+func (o output) warn(msg string) { _, _ = fmt.Fprintf(o.stderr, "kandor: warning: %s\n", msg) }
 func (o output) fail(err error) int {
-	fmt.Fprintf(o.stderr, "kandor: error: %s\n", err)
+	_, _ = fmt.Fprintf(o.stderr, "kandor: error: %s\n", err)
 	return 1
 }
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o := output{stdout, stderr}
-	runner.MarkInheritedFDsCloseOnExec()
+	_ = runner.MarkInheritedFDsCloseOnExec()
 
 	// Provisional parse to find --agent, --help and --version; the agent
 	// itself is resolved from the configuration right after.
@@ -73,11 +73,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return o.fail(err)
 	}
 	if pre.Help {
-		fmt.Fprint(stdout, cli.Usage())
+		_, _ = fmt.Fprint(stdout, cli.Usage())
 		return 0
 	}
 	if pre.Version {
-		fmt.Fprintf(stdout, "kandor %s\n", version)
+		_, _ = fmt.Fprintf(stdout, "kandor %s\n", version)
 		return 0
 	}
 	if pre.Command != "" {
@@ -317,7 +317,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		if req.DryRun {
 			// Do not dump the full host environment into a preview.
-			fmt.Fprintln(stdout, sandbox.FormatCommand(nil, cmd))
+			_, _ = fmt.Fprintln(stdout, sandbox.FormatCommand(nil, cmd))
 			return 0
 		}
 		env := hostEnv(os.Environ())
@@ -373,7 +373,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if cleanupNeeded {
 			cleanup()
 			if execData != "" {
-				os.RemoveAll(execData)
+				_ = os.RemoveAll(execData)
 			}
 		}
 	}()
@@ -495,7 +495,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 128 + int(sig)
 	}
 	if req.DryRun {
-		fmt.Fprintln(stdout, sandbox.FormatCommand(env, argv))
+		_, _ = fmt.Fprintln(stdout, sandbox.FormatCommand(env, argv))
 		return 0
 	}
 
@@ -540,7 +540,7 @@ func launchInstance(o output, req cli.Request, project string, detachPrefix byte
 	}
 	guard.Stop()
 	if req.Detach {
-		fmt.Fprintln(stdout, resp.ID)
+		_, _ = fmt.Fprintln(stdout, resp.ID)
 		return 0
 	}
 	code, err := attach.Run(resp.Socket, detachPrefix, stdin, stdout, stderr)
@@ -588,11 +588,11 @@ func confirmReadOnlyProject(p *sandbox.Plan, project string, cli []config.MountS
 	if !visible || writable || mountsProject(cli, project) {
 		return nil
 	}
-	fmt.Fprintf(stderr, "kandor: warning: %s would be mounted read-only by configuration; the agent cannot write to it\n", project)
+	_, _ = fmt.Fprintf(stderr, "kandor: warning: %s would be mounted read-only by configuration; the agent cannot write to it\n", project)
 	if dryRun {
 		return nil
 	}
-	fmt.Fprint(stderr, "kandor: continue anyway? [y/N] ")
+	_, _ = fmt.Fprint(stderr, "kandor: continue anyway? [y/N] ")
 	sc := bufio.NewScanner(stdin)
 	if !sc.Scan() || !isYes(sc.Text()) {
 		return errors.New("aborted: the project directory would be read-only in the sandbox")

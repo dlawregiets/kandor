@@ -166,7 +166,7 @@ func WriteTemplate(path, agent string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("cannot create configuration directory: %s", dir)
 	}
-	os.Chmod(dir, 0o700)
+	_ = os.Chmod(dir, 0o700)
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("configuration file already exists: %s", path)
@@ -175,7 +175,7 @@ func WriteTemplate(path, agent string) error {
 		return fmt.Errorf("cannot write configuration file: %s", path)
 	}
 	if _, err := f.WriteString(Template(agent)); err != nil {
-		f.Close()
+		_ = f.Close()
 		return fmt.Errorf("cannot write configuration file: %s", path)
 	}
 	return f.Close()

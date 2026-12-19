@@ -306,7 +306,7 @@ func TestMaterializeIsolatedSharesAreCopied(t *testing.T) {
 	if err := os.MkdirAll(share, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(share, "s.jsonl"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(share, "s.jsonl"), []byte("x"), 0o644)
 	store := t.TempDir()
 	binds := materialize(Spec{Share: []string{"~/.pi/agent/sessions"}}, store, t.TempDir(), paths.Host{Home: home}, effects.Real{}, true, func(string) {})
 	if len(binds) != 1 {
@@ -351,9 +351,9 @@ func TestMaterializeCopySkipsOverriddenChildren(t *testing.T) {
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(sessions, "s.jsonl"), []byte("big history"), 0o644)
-	os.WriteFile(filepath.Join(bin, "fd"), []byte("binary"), 0o755)
-	os.WriteFile(filepath.Join(home, ".pi/agent/settings.json"), []byte("{}"), 0o644)
+	_ = os.WriteFile(filepath.Join(sessions, "s.jsonl"), []byte("big history"), 0o644)
+	_ = os.WriteFile(filepath.Join(bin, "fd"), []byte("binary"), 0o755)
+	_ = os.WriteFile(filepath.Join(home, ".pi/agent/settings.json"), []byte("{}"), 0o644)
 	spec := Spec{
 		Copy:  []string{"~/.pi"},
 		Share: []string{"~/.pi/agent/sessions"},

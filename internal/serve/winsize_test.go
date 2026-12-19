@@ -32,8 +32,8 @@ func TestApplyWinsizeRedrawsOnSameSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		master.Close()
-		slave.Close()
+		_ = master.Close()
+		_ = slave.Close()
 	})
 	if err := pty.SetWinsize(master.Fd(), 30, 100); err != nil {
 		t.Fatal(err)

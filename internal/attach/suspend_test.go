@@ -41,7 +41,7 @@ func TestAttachSuspendsOnCtrlZ(t *testing.T) {
 	}
 	var done chan struct{}
 	t.Cleanup(func() {
-		ln.Close()
+		_ = ln.Close()
 		select {
 		case <-done:
 		case <-time.After(time.Second):
@@ -56,7 +56,7 @@ func TestAttachSuspendsOnCtrlZ(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		line, err := bufio.NewReader(conn).ReadBytes('\n')
 		if err != nil {
 			return
@@ -93,8 +93,8 @@ func TestAttachSuspendsOnCtrlZ(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		master.Close()
-		slave.Close()
+		_ = master.Close()
+		_ = slave.Close()
 	})
 	if err := pty.SetWinsize(master.Fd(), 30, 100); err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func inputServer(t *testing.T) (string, chan string) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		br := bufio.NewReader(conn)
 		line, err := br.ReadBytes('\n')
 		if err != nil {
@@ -275,8 +275,8 @@ func startAttachClient(t *testing.T, sock, prefix string) (*os.File, func() (sys
 	pid := cmd.Process.Pid
 	reaped := false
 	t.Cleanup(func() {
-		master.Close()
-		slave.Close()
+		_ = master.Close()
+		_ = slave.Close()
 		if !reaped {
 			_ = syscall.Kill(pid, syscall.SIGKILL)
 			var ws syscall.WaitStatus

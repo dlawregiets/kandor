@@ -382,8 +382,8 @@ func TestDeliverEOFForTTYIsRepeatable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer master.Close()
-	defer slave.Close()
+	defer func() { _ = master.Close() }()
+	defer func() { _ = slave.Close() }()
 	if _, err := pty.Raw(slave.Fd()); err != nil {
 		t.Fatal(err)
 	}
@@ -571,7 +571,7 @@ func TestSupervisorFinishedReplayHasWriteDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	ctl := append(mustJSON(t, instance.Control{Cmd: "attach", Rows: 24, Cols: 80}), '\n')
 	if _, err := conn.Write(ctl); err != nil {
 		t.Fatalf("write control: %v", err)

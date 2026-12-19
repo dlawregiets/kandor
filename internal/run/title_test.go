@@ -30,5 +30,5 @@ func TestSetProcessTitleHelper(t *testing.T) {
 		t.Skip("helper for TestSetProcessTitle")
 	}
 	SetProcessTitle("kandor:example")
-	os.Stdout.WriteString("name=" + os.Args[0] + "\n")
+	_, _ = os.Stdout.WriteString("name=" + os.Args[0] + "\n")
 }

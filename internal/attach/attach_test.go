@@ -21,7 +21,7 @@ func startFake(t *testing.T, handle func(conn net.Conn, ctl instance.Control)) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
+	t.Cleanup(func() { _ = ln.Close() })
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -29,7 +29,7 @@ func startFake(t *testing.T, handle func(conn net.Conn, ctl instance.Control)) (
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		line, err := bufio.NewReader(conn).ReadBytes('\n')
 		if err != nil {
 			return
@@ -147,7 +147,7 @@ func TestAttachSuspendDisabledByEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { master.Close(); slave.Close() })
+	t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })
 	// The notice the client writes to the terminal appears on the master.
 	typed := make(chan string, 1)
 	go func() {
@@ -202,7 +202,7 @@ func TestAttachDetachKeyWithRedirectedStdout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { master.Close(); slave.Close() })
+	t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })
 	go func() {
 		time.Sleep(100 * time.Millisecond)
 		_, _ = master.Write([]byte{0x02, 'd'}) // the default detach key

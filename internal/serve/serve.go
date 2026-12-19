@@ -171,12 +171,12 @@ func launch(req Request) (_ *supervisor, err error) {
 		return nil, fmt.Errorf("cannot listen on the instance socket: %w", err)
 	}
 	ln.SetUnlinkOnClose(true)
-	cleanup = append(cleanup, func() { ln.Close() })
+	cleanup = append(cleanup, func() { _ = ln.Close() })
 	master, slave, err := pty.Open()
 	if err != nil {
 		return nil, fmt.Errorf("cannot allocate a pseudo-terminal: %w", err)
 	}
-	cleanup = append(cleanup, func() { master.Close() })
+	cleanup = append(cleanup, func() { _ = master.Close() })
 
 	setWinsize := func() error {
 		return pty.Control(master, func(fd uintptr) error {
@@ -185,18 +185,18 @@ func launch(req Request) (_ *supervisor, err error) {
 	}
 	if req.Tty {
 		if err := setWinsize(); err != nil {
-			slave.Close()
+			_ = slave.Close()
 			return nil, err
 		}
 	} else {
 		if _, err := pty.Raw(slave.Fd()); err != nil {
-			slave.Close()
+			_ = slave.Close()
 			return nil, err
 		}
 		_ = setWinsize()
 	}
 	if err := os.Chmod(sock, 0o600); err != nil {
-		slave.Close()
+		_ = slave.Close()
 		return nil, err
 	}
 	// A non-interactive instance reads stdin from a pipe, so a piped EOF can
@@ -208,11 +208,11 @@ func launch(req Request) (_ *supervisor, err error) {
 	} else {
 		r, w, perr := os.Pipe()
 		if perr != nil {
-			slave.Close()
+			_ = slave.Close()
 			return nil, perr
 		}
 		stdin, writeStdin = r, w
-		cleanup = append(cleanup, func() { r.Close(); writeStdin.Close() })
+		cleanup = append(cleanup, func() { _ = r.Close(); _ = writeStdin.Close() })
 	}
 
 	s := &supervisor{
@@ -236,7 +236,7 @@ func launch(req Request) (_ *supervisor, err error) {
 
 	pidStart, err := instance.ProcessStart(os.Getpid())
 	if err != nil {
-		slave.Close()
+		_ = slave.Close()
 		return nil, fmt.Errorf("cannot determine the supervisor process start: %w", err)
 	}
 	info := instance.Info{
@@ -250,17 +250,17 @@ func launch(req Request) (_ *supervisor, err error) {
 		DetachKey: req.DetachKey,
 	}
 	if err := instance.Save(req.InstanceDir, info); err != nil {
-		slave.Close()
+		_ = slave.Close()
 		return nil, err
 	}
 	cleanup = append(cleanup, func() {
-		instance.Remove(req.InstanceDir, id)
-		os.Remove(sock)
+		_ = instance.Remove(req.InstanceDir, id)
+		_ = os.Remove(sock)
 	})
 
 	if req.SharedPID != "" {
 		if err := writeSharedPID(req.SharedPID); err != nil {
-			slave.Close()
+			_ = slave.Close()
 			return nil, fmt.Errorf("cannot write the shared profile PID file: %w", err)
 		}
 	}
@@ -277,14 +277,14 @@ func launch(req Request) (_ *supervisor, err error) {
 	}
 	child.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: ctty}
 	if err := child.Start(); err != nil {
-		slave.Close()
+		_ = slave.Close()
 		return nil, fmt.Errorf("cannot start the sandbox: %w", err)
 	}
-	slave.Close()
+	_ = slave.Close()
 	if !req.Tty {
 		// The child holds its own copy of the read end; close the parent's so
 		// a write to a dead reader fails with EPIPE instead of blocking.
-		stdin.Close()
+		_ = stdin.Close()
 	}
 	s.child = child
 	s.childDone = make(chan error, 1)
@@ -360,20 +360,20 @@ func sameUser(conn net.Conn) bool {
 
 func (s *supervisor) handle(conn net.Conn) {
 	if !sameUser(conn) {
-		conn.Close()
+		_ = conn.Close()
 		return
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	br := bufio.NewReader(conn)
 	line, err := readControlLine(br)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return
 	}
 	var ctl instance.Control
 	if err := json.Unmarshal(line, &ctl); err != nil {
 		_ = replyLine(conn, instance.Reply{Error: "invalid request"})
-		conn.Close()
+		_ = conn.Close()
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
@@ -382,12 +382,12 @@ func (s *supervisor) handle(conn net.Conn) {
 		s.requestShutdown()
 		<-s.finishedCh
 		_ = replyLine(conn, instance.Reply{OK: true})
-		conn.Close()
+		_ = conn.Close()
 	case "attach":
 		s.attach(conn, br, ctl)
 	default:
 		_ = replyLine(conn, instance.Reply{Error: "unknown command"})
-		conn.Close()
+		_ = conn.Close()
 	}
 }
 
@@ -411,7 +411,7 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 	if s.finished {
 		if s.stopReplays {
 			s.mu.Unlock()
-			conn.Close()
+			_ = conn.Close()
 			return
 		}
 		s.replaying[conn] = struct{}{}
@@ -432,7 +432,7 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 		// when the budget runs out, skip the tail and still send FrameExit.
 		_ = conn.SetWriteDeadline(time.Now().Add(flushTimeout))
 		if replyLine(conn, instance.Reply{OK: true}) != nil {
-			conn.Close()
+			_ = conn.Close()
 			return
 		}
 		// Finish early enough to send FrameExit before run's handler wait ends.
@@ -443,7 +443,7 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 				break
 			}
 			if writeClientFrame(conn, f.typ, f.payload) != nil {
-				conn.Close()
+				_ = conn.Close()
 				return
 			}
 		}
@@ -452,7 +452,7 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 		}
 		payload, _ := json.Marshal(exit)
 		_ = writeClientFrame(conn, instance.FrameExit, payload)
-		conn.Close()
+		_ = conn.Close()
 		return
 	}
 	if len(s.clients) > 0 {
@@ -468,7 +468,7 @@ func (s *supervisor) attach(conn net.Conn, br *bufio.Reader, ctl instance.Contro
 	}
 	if replyLine(conn, instance.Reply{OK: true}) != nil {
 		s.mu.Unlock()
-		conn.Close()
+		_ = conn.Close()
 		return
 	}
 	s.clients[c] = struct{}{}
@@ -847,7 +847,7 @@ func appendLog(path, id, format string, args ...any) {
 	if err != nil {
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	_, _ = fmt.Fprintf(f, "%s kandor[%s] "+format+"\n", append([]any{time.Now().Format(time.RFC3339), id}, args...)...)
 }
 
@@ -895,7 +895,7 @@ func (s *supervisor) run() int {
 	select {
 	case <-s.outputDone:
 	case <-time.After(2 * time.Second):
-		s.master.Close()
+		_ = s.master.Close()
 		<-s.outputDone
 	}
 
@@ -903,7 +903,7 @@ func (s *supervisor) run() int {
 	sandbox.Audit(s.req.Git, s.req.Project, func(msg string) { warnings = append(warnings, msg) })
 	logWarnings(s.req.LogPath, s.id, warnings)
 	for _, p := range s.req.Cleanup {
-		os.RemoveAll(p)
+		_ = os.RemoveAll(p)
 	}
 
 	s.mu.Lock()
@@ -954,8 +954,8 @@ func (s *supervisor) run() int {
 
 	_ = s.ln.Close()
 	<-s.acceptCh
-	instance.Remove(s.req.InstanceDir, s.id)
-	os.Remove(s.sock)
+	_ = instance.Remove(s.req.InstanceDir, s.id)
+	_ = os.Remove(s.sock)
 	close(s.finishedCh)
 	s.mu.Lock()
 	wait := s.replayWait
@@ -991,6 +991,6 @@ func (s *supervisor) run() int {
 	}
 	s.handlers.Wait()
 	s.deliverEOF()
-	s.master.Close()
+	_ = s.master.Close()
 	return 0
 }

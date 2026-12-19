@@ -180,21 +180,21 @@ func Save(dir string, in Info) error {
 	}
 	tmp := f.Name()
 	if _, err := f.Write(data); err != nil {
-		f.Close()
-		os.Remove(tmp)
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Chmod(0o600); err != nil {
-		f.Close()
-		os.Remove(tmp)
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := f.Close(); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, jsonPath(dir, in.ID)); err != nil {
-		os.Remove(tmp)
+		_ = os.Remove(tmp)
 		return err
 	}
 	return nil
@@ -292,8 +292,8 @@ func readAll(dir string) ([]Info, error) {
 		if !AliveProcess(in.PID, in.PIDStart) {
 			// Stale entry: the supervisor is gone. Clean up its leftover
 			// socket too if it crashed before removing it.
-			os.Remove(filepath.Join(dir, e.Name()))
-			os.Remove(in.Socket)
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+			_ = os.Remove(in.Socket)
 			continue
 		}
 		out = append(out, in)
@@ -345,7 +345,7 @@ func NewID(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var buf [3]byte
 	for range 100 {
 		if _, err := io.ReadFull(f, buf[:]); err != nil {

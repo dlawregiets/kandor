@@ -75,7 +75,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		// that output follows stdout. Raw mode turns off the local echo,
 		// so with a redirected stdout typing looks dead.
 		if f, ok := out.(*os.File); !ok || !pty.IsTerminal(f.Fd()) {
-			fmt.Fprintln(errw, "kandor: warning: stdout is redirected, so typed input is not echoed here; the agent draws into it")
+			_, _ = fmt.Fprintln(errw, "kandor: warning: stdout is redirected, so typed input is not echoed here; the agent draws into it")
 		}
 	}
 
@@ -84,10 +84,10 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		return 1, fmt.Errorf("instance is not reachable: %w", err)
 	}
 	if !sameUser(conn) {
-		conn.Close()
+		_ = conn.Close()
 		return 1, errors.New("instance socket belongs to another user")
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	ctl, err := json.Marshal(instance.Control{Cmd: "attach", Rows: rows, Cols: cols})
 	if err != nil {
@@ -134,7 +134,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 		}
 		termMu.Unlock()
 		if err != nil {
-			fmt.Fprintf(errw, "kandor: warning: cannot restore the terminal: %v (run 'stty sane' or 'reset')\n", err)
+			_, _ = fmt.Fprintf(errw, "kandor: warning: cannot restore the terminal: %v (run 'stty sane' or 'reset')\n", err)
 		}
 	}
 	if interactive {
@@ -204,7 +204,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 			suspendLocal = func() error {
 				termMu.Lock()
 				defer termMu.Unlock()
-				fmt.Fprintln(out, "kandor: Ctrl-z suspend is off inside kandor brain; use the detach key")
+				_, _ = fmt.Fprintln(out, "kandor: Ctrl-z suspend is off inside kandor brain; use the detach key")
 				return nil
 			}
 		}
@@ -272,7 +272,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 								}
 								prefix = false
 								if err := suspendLocal(); err != nil {
-									fmt.Fprintf(errw, "kandor: %v\n", err)
+									_, _ = fmt.Fprintf(errw, "kandor: %v\n", err)
 								}
 							} else if prefix {
 								prefix = false
@@ -329,7 +329,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 										}
 										prefix = false
 										if err := suspendLocal(); err != nil {
-											fmt.Fprintf(errw, "kandor: %v\n", err)
+											_, _ = fmt.Fprintf(errw, "kandor: %v\n", err)
 										}
 										continue
 									}
@@ -408,7 +408,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 			select {
 			case msg := <-detach:
 				restore()
-				fmt.Fprintf(errw, "kandor: %s (instance still running)\n", msg)
+				_, _ = fmt.Fprintf(errw, "kandor: %s (instance still running)\n", msg)
 				return 0, nil
 			default:
 			}
@@ -432,7 +432,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 			if msg == "" {
 				msg = "detached"
 			}
-			fmt.Fprintf(errw, "kandor: %s (instance still running)\n", msg)
+			_, _ = fmt.Fprintf(errw, "kandor: %s (instance still running)\n", msg)
 			return 0, nil
 		case instance.FrameExit:
 			var ex instance.Exit
@@ -441,7 +441,7 @@ func Run(socket string, detachPrefix byte, in io.Reader, out, errw io.Writer) (i
 			}
 			restore()
 			for _, w := range ex.Warnings {
-				fmt.Fprintf(errw, "kandor: warning: %s\n", w)
+				_, _ = fmt.Fprintf(errw, "kandor: warning: %s\n", w)
 			}
 			return ex.Code, nil
 		}
@@ -512,10 +512,10 @@ func Kill(socket string) error {
 		return fmt.Errorf("instance is not reachable: %w", err)
 	}
 	if !sameUser(conn) {
-		conn.Close()
+		_ = conn.Close()
 		return errors.New("instance socket belongs to another user")
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	ctl, _ := json.Marshal(instance.Control{Cmd: "kill"})
 	if _, err := conn.Write(append(ctl, '\n')); err != nil {
 		return err

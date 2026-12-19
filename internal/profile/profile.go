@@ -70,7 +70,7 @@ func SetupWithWait(s config.Settings, host XDG, kandorHome, tmpdir string, uid i
 				return agent.Layout{}, nil, nil, fmt.Errorf("cannot create the isolated profile at %s", l.ProfileRoot)
 			}
 		}
-		os.Chmod(l.ProfileRoot, 0o700)
+		_ = os.Chmod(l.ProfileRoot, 0o700)
 		return l, func() {}, func() {}, nil
 	}
 
@@ -89,7 +89,7 @@ func SetupWithWait(s config.Settings, host XDG, kandorHome, tmpdir string, uid i
 		return agent.Layout{}, nil, nil, fmt.Errorf("cannot create a temporary shared profile")
 	}
 	cleanup := func() {
-		os.RemoveAll(shared)
+		_ = os.RemoveAll(shared)
 		waitStale()
 	}
 	if err := os.WriteFile(filepath.Join(shared, "pid"), []byte(strconv.Itoa(os.Getpid())+"\n"), 0o600); err != nil {
@@ -141,7 +141,7 @@ func removeStaleAsync(tmpdir, prefix string, fx effects.Effects) func() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			fx.RemoveAll(dir)
+			_ = fx.RemoveAll(dir)
 		}()
 	}
 	return wg.Wait
