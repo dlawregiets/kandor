@@ -179,6 +179,7 @@ func restoreForeground(fd uintptr) {
 	}
 	signal.Ignore(syscall.SIGTTOU)
 	_ = pty.SetForegroundPgrp(fd, mine)
+	signal.Reset(syscall.SIGTTOU)
 }
 
 // attachResult turns the attach child's exit status and stderr into the

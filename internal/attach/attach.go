@@ -463,7 +463,9 @@ func takeForeground(fd uintptr) func() {
 		return noop
 	}
 	signal.Ignore(syscall.SIGTTOU)
-	if err := pty.SetForegroundPgrp(fd, mine); err != nil {
+	err = pty.SetForegroundPgrp(fd, mine)
+	signal.Reset(syscall.SIGTTOU)
+	if err != nil {
 		return noop
 	}
 	return func() {
