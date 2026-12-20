@@ -145,6 +145,34 @@ func TestMergeCommandLineConflict(t *testing.T) {
 	}
 }
 
+func TestMergeEnvSetExpansion(t *testing.T) {
+	f := &File{
+		Env: EnvSection{Set: map[string]string{
+			"A": "$CACHE/x",
+			"B": "${TOOLS}/y",
+			"C": "~/z",
+			"D": "~/bin:$PATH",
+			"E": "$UNSET/x",
+		}},
+		Agents: map[string]AgentSection{"opencode": {Env: AgentEnv{Set: map[string]string{"F": "$NAME"}}}},
+	}
+	s := merge(t, f, Overrides{Env: []EnvSpec{{Name: "G", Value: "$CACHE", HasValue: true}}}, map[string]string{
+		"CACHE": "/var/cache", "TOOLS": "/opt/tools", "PATH": "/usr/bin", "NAME": "project",
+	})
+	want := []EnvSpec{
+		{"A", "/var/cache/x", true},
+		{"B", "/opt/tools/y", true},
+		{"C", "/h/z", true},
+		{"D", "/h/bin:/usr/bin", true},
+		{"E", "$UNSET/x", true},
+		{"F", "project", true},
+		{"G", "$CACHE", true},
+	}
+	if !reflect.DeepEqual(s.Env, want) {
+		t.Errorf("Env = %+v, want %+v", s.Env, want)
+	}
+}
+
 func TestMergeEnvOrder(t *testing.T) {
 	f := &File{
 		Env:    EnvSection{Pass: []string{"P"}, Set: map[string]string{"B": "2", "A": "1"}},

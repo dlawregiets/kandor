@@ -14,6 +14,8 @@ Sections that `make changelog` added come from commit subjects.
 - Pass explicitly mounted device nodes (e.g. `/dev/ttyACM0`) through with
   `--dev-bind` so tools in the sandbox can open them, with a warning when
   the device mode bits do not grant the sandbox uid/gid access
+- Expand `~` and environment variables in `env.set` values from the
+  configuration files (command-line `--env` values are kept literal)
 - tmux-style instances: detached supervisors with `kandor list`, `kandor
   attach`, `kandor kill`, scrollback replay and a configurable detach key
 - `kandor brain`: a host-side terminal UI to list, create and attach to

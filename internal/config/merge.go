@@ -100,7 +100,7 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 		}
 		markExplicit(mounts, i >= projectFrom)
 		s.Mounts = append(s.Mounts, mounts...)
-		s.Env = append(s.Env, envSpecs(l.Env.Pass, l.Env.Set)...)
+		s.Env = append(s.Env, envSpecs(l.Env.Pass, l.Env.Set, home, getenv)...)
 	}
 
 	for i, l := range layers {
@@ -111,7 +111,7 @@ func Merge(user, project *File, o Overrides, agent, home, cwd string, getenv fun
 		}
 		markExplicit(mounts, i >= projectFrom)
 		s.Mounts = append(s.Mounts, mounts...)
-		s.Env = append(s.Env, envSpecs(a.Env.Pass, a.Env.Set)...)
+		s.Env = append(s.Env, envSpecs(a.Env.Pass, a.Env.Set, home, getenv)...)
 		// An empty binary selects nothing; only a real path overrides.
 		if a.Binary != nil && *a.Binary != "" {
 			s.AgentBinary = *a.Binary
@@ -275,7 +275,7 @@ func expandLayer(layer []MountSpec, home string, getenv func(string) string) ([]
 	return out, nil
 }
 
-func envSpecs(pass []string, set map[string]string) []EnvSpec {
+func envSpecs(pass []string, set map[string]string, home string, getenv func(string) string) []EnvSpec {
 	out := make([]EnvSpec, 0, len(pass)+len(set))
 	for _, name := range pass {
 		out = append(out, EnvSpec{Name: name})
@@ -286,7 +286,7 @@ func envSpecs(pass []string, set map[string]string) []EnvSpec {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		out = append(out, EnvSpec{Name: name, Value: set[name], HasValue: true})
+		out = append(out, EnvSpec{Name: name, Value: paths.ExpandEnv(set[name], home, getenv), HasValue: true})
 	}
 	return out
 }
