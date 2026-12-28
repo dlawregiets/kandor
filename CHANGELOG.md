@@ -9,6 +9,9 @@ Sections that `make changelog` added come from commit subjects.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-27
+
+
 ### Added
 
 - Pass explicitly mounted device nodes (e.g. `/dev/ttyACM0`) through with
